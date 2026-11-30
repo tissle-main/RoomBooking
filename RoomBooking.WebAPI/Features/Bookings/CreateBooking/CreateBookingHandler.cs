@@ -47,7 +47,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext) : ICommandH
             return BookingErrors.BookingOverlaps();
         }
 
-        await thisDbContext.AddAsync(booking, cancellationToken);
+        await thisDbContext.Bookings.AddAsync(booking, cancellationToken);
         await thisDbContext.SaveChangesAsync(cancellationToken);
         return BookingDto.FromSource(booking);
     }

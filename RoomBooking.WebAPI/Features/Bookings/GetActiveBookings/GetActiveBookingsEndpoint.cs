@@ -5,6 +5,7 @@ using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Extensions;
 using Microsoft.AspNetCore.WebUtilities;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
+using System.Globalization;
 
 namespace RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
@@ -36,8 +37,8 @@ public static class GetActiveBookingsEndpoint
     private static string MakeSendableUrl(GetActiveBookingsQuery query)
     {
         IEnumerable<KeyValuePair<string, string?>> queryParams = [
-            new KeyValuePair<string, string?>(nameof(query.RoomId), query.RoomId.ToString()),
-            new KeyValuePair<string, string?>(nameof(query.Day), query.Day.ToString())
+            new KeyValuePair<string, string?>("roomId", query.RoomId.ToString()),
+            new KeyValuePair<string, string?>("day", query.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
         ];
         return QueryHelpers.AddQueryString(UrlPath, queryParams);
     }

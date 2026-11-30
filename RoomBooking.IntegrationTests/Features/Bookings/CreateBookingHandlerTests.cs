@@ -2,8 +2,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
-using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
+using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.IntegrationTests.Features.Auth;

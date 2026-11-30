@@ -9,22 +9,22 @@ public static class BookingEntityFaker
 
     extension(Faker<BookingEntity> thisFaker)
     {
-        public Faker<BookingEntity> Valid(Guid roomId = default, DateTimeOffset? minStartTime = null)
+        public Faker<BookingEntity> Valid(Guid roomId)
         {
             return thisFaker.CustomInstantiator(gen => new BookingEntity()
             {
                 Title = gen.Name.FullName(),
+                StartTime = gen.Date.Between(DateTime.Now, DateTime.Now.AddHours(1)),
+                EndTime = gen.Date.Between(DateTime.Now.AddHours(1), DateTime.Now.AddHours(2)),
                 RoomId = roomId
-            }).WithBookingPeriod(minStartTime ?? DateTimeOffset.UtcNow);
+            });
         }
         public Faker<BookingEntity> WithUserId(Guid userId)
         {
             return thisFaker.RuleFor(b => b.UserId, userId);
         }
-        public Faker<BookingEntity> WithBookingPeriod(DateTimeOffset minStartTime)
+        public Faker<BookingEntity> WithBookingPeriod(DateTimeOffset startTime, DateTimeOffset endTime)
         {
-            DateTimeOffset startTime = Faker.Date.SoonOffset(refDate: minStartTime);
-            DateTimeOffset endTime = Faker.Date.SoonOffset(refDate: startTime);
             thisFaker.RuleFor(b => b.StartTime, startTime);
             return thisFaker.RuleFor(b => b.EndTime, endTime);
         }

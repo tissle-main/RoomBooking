@@ -4,7 +4,6 @@ using RoomBooking.Data;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.WebAPI.Behaviors.Authorized;
-using RoomBooking.WebAPI.Features.Bookings;
 
 namespace RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 
