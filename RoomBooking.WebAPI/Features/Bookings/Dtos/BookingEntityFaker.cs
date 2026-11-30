@@ -14,8 +14,8 @@ public static class BookingEntityFaker
             return thisFaker.CustomInstantiator(gen => new BookingEntity()
             {
                 Title = gen.Name.FullName(),
-                StartTime = gen.Date.Between(DateTime.Now, DateTime.Now.AddHours(1)),
-                EndTime = gen.Date.Between(DateTime.Now.AddHours(1), DateTime.Now.AddHours(2)),
+                StartTime = gen.Date.Between(DateTime.UtcNow, DateTime.UtcNow.AddHours(1)),
+                EndTime = gen.Date.Between(DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2)),
                 RoomId = roomId
             });
         }

@@ -85,14 +85,14 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         DateTime dayEnd = query.Day.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
         //Act
-        (HttpResponseMessage message, BookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookings2(query, cancellationToken);
+        (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookings2(query, cancellationToken);
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(bookings).IsNotNull();
 
         //Assert
         await thisApp.ExecuteDbContextAsync(async db =>
         {
-            BookingDto[] expectedBookings = await db.Bookings.AsNoTracking().Where(
+            IQueryable<BookingEntity> activeBookings = db.Bookings.AsNoTracking().Where(
                 b => b.RoomId == roomId
                     && !b.Cancelled
                     && (b.PaymentState == BookingPaymentState.NotRequired
@@ -100,8 +100,13 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
                         || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt < now))
                     && b.StartTime < dayEnd
                     && b.EndTime > dayStart
-            ).Select(BookingDto.Projection).OrderBy(b => b.StartTime).ToArrayAsync(cancellationToken);
-            await Assert.That(expectedBookings).IsEquivalentTo(bookings!, CollectionOrdering.Matching);
+            );
+            BookingDto[] expectedUserBookings = await activeBookings.Where(b => b.UserId == users[0].User.Id)
+                .Select(BookingDto.Projection).OrderBy(b => b.StartTime).ToArrayAsync(cancellationToken);
+            BookingPeriodDto[] expectedOtherUserPeriods = await activeBookings.Where(b => b.UserId != users[0].User.Id)
+                .Select(BookingPeriodDto.Projection).OrderBy(b => b.StartTime).ToArrayAsync(cancellationToken);
+            await Assert.That(bookings!.OfType<BookingDto>().ToArray()).IsEquivalentTo(expectedUserBookings, CollectionOrdering.Matching);
+            await Assert.That(bookings.OfType<BookingPeriodDto>().ToArray()).IsEquivalentTo(expectedOtherUserPeriods, CollectionOrdering.Matching);
         });
     }
 }
