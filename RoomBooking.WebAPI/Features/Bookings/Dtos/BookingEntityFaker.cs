@@ -9,13 +9,14 @@ public static class BookingEntityFaker
 
     extension(Faker<BookingEntity> thisFaker)
     {
-        public Faker<BookingEntity> Valid(Guid roomId)
+        public Faker<BookingEntity> Valid(Guid roomId = default)
         {
+            DateTimeOffset startTime = DateTimeOffset.UtcNow;
             return thisFaker.CustomInstantiator(gen => new BookingEntity()
             {
                 Title = gen.Name.FullName(),
-                StartTime = gen.Date.Between(DateTime.UtcNow, DateTime.UtcNow.AddHours(1)),
-                EndTime = gen.Date.Between(DateTime.UtcNow.AddHours(1), DateTime.UtcNow.AddHours(2)),
+                StartTime = startTime.AddMinutes(gen.Random.Int(0, 59)),
+                EndTime = startTime.AddHours(1).AddMinutes(gen.Random.Int(0, 59)),
                 RoomId = roomId
             });
         }

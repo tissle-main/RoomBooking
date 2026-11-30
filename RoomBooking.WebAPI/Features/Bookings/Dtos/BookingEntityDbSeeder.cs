@@ -18,12 +18,11 @@ public static class BookingEntityDbSeeder
         )
         {
             int count = Faker.Random.Number(min, max);
-            DateTimeOffset firstStartTime = DateTimeOffset.UtcNow;
             List<BookingEntity> bookings = [];
             for(int index = 0; index < count; index++)
             {
                 Faker<BookingEntity> faker = thisFaker.Clone();
-                BookingEntity entity = faker.WithBookingPeriod(firstStartTime.AddHours(index), firstStartTime.AddHours(index + 1)).Generate();
+                BookingEntity entity = faker.Generate();
                 await dbContext.Bookings.AddAsync(entity, cancellationToken);
                 bookings.Add(entity);
             }
