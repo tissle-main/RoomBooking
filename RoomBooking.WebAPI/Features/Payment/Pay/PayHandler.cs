@@ -9,6 +9,7 @@ public sealed class PayHandler(IPaymentService thisPaymentService) : ICommandHan
     #region ICommandHandler<PayCommand, ErrorOr<Unit>>
     public async ValueTask<ErrorOr<Unit>> Handle(PayCommand command, CancellationToken cancellationToken)
     {
+        HttpClient client = new();
         return await thisPaymentService.PayAsync(command.Price, command.Currency, cancellationToken);
     }
     #endregion

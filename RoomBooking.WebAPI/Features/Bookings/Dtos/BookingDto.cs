@@ -8,7 +8,8 @@ namespace RoomBooking.WebAPI.Features.Bookings.Dtos;
     exclude: [
         nameof(BookingEntity.Room),
         nameof(BookingEntity.User),
-        nameof(BookingEntity.PaymentState)
+        nameof(BookingEntity.PaymentState),
+        nameof(BookingEntity.PendingPaymentExpireAt)
     ]
 )]
 public sealed partial class BookingDto;
