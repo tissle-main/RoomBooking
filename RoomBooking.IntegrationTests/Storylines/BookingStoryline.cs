@@ -12,7 +12,7 @@ using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
-namespace RoomBooking.IntegrationTests.BookingStoryline;
+namespace RoomBooking.IntegrationTests.Storylines;
 
 [DependsOn<RoomSeedingTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
