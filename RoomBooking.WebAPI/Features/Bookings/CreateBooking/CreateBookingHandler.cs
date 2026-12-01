@@ -37,7 +37,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext) : ICommandH
                  && !b.Cancelled
                  && (b.PaymentState == BookingPaymentState.NotRequired
                      || b.PaymentState == BookingPaymentState.PaymentSucceded
-                     || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt < now))
+                     || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt > now))
                  && booking.StartTime < b.EndTime
                  && booking.EndTime > b.StartTime,
             cancellationToken

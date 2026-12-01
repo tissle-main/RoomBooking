@@ -17,6 +17,10 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
 {
+    private static DateOnly TestDay { get; } = new(2030, 1, 3);
+    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
     private async ValueTask<(UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId)> CreateAuthenticatedRoomAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
@@ -74,7 +78,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        GetActiveBookingsQuery query = new(Guid.NewGuid(), DateOnly.FromDateTime(DateTime.Today));
+        GetActiveBookingsQuery query = new(Guid.NewGuid(), TestDay);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookings(query, cancellationToken);
@@ -88,7 +92,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         (UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId) context = await CreateAuthenticatedRoomAsync(cancellationToken);
-        DateOnly day = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(2));
+        DateOnly day = TestDay;
         DateTimeOffset start = new(day.ToDateTime(new TimeOnly(10, 0), DateTimeKind.Utc));
         BookingEntity ownBooking = await SeedBookingAsync(context.RoomId, context.CurrentUser.Id, start, start.AddHours(1), cancellationToken);
         BookingEntity otherBooking = await SeedBookingAsync(context.RoomId, context.OtherUser.Id, start.AddHours(2), start.AddHours(3), cancellationToken);
@@ -112,9 +116,8 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         (UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId) context = await CreateAuthenticatedRoomAsync(cancellationToken);
-        DateOnly day = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(2));
+        DateOnly day = TestDay;
         DateTimeOffset start = new(day.ToDateTime(new TimeOnly(10, 0), DateTimeKind.Utc));
-        DateTime now = DateTime.UtcNow;
         List<BookingEntity> activeBookings = [];
         activeBookings.Add(
             await SeedBookingAsync(
@@ -144,7 +147,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
                 start.AddHours(2.5),
                 cancellationToken,
                 BookingPaymentState.PendingPayment,
-                now.AddMinutes(-1)
+                ActivePaymentExpiresAt
             )
         );
         await SeedBookingAsync(
@@ -154,7 +157,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
             start.AddHours(3.5),
             cancellationToken,
             BookingPaymentState.PendingPayment,
-            now.AddMinutes(10)
+            ExpiredPaymentAt
         );
         await SeedBookingAsync(
             context.RoomId,
@@ -189,7 +192,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         (UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId) context = await CreateAuthenticatedRoomAsync(cancellationToken);
-        DateOnly firstDay = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(2));
+        DateOnly firstDay = TestDay;
         DateTimeOffset start = new(firstDay.ToDateTime(new TimeOnly(23, 0), DateTimeKind.Utc));
         DateTimeOffset end = start.AddHours(2);
         BookingEntity booking = await SeedBookingAsync(context.RoomId, context.OtherUser.Id, start, end, cancellationToken);
@@ -209,7 +212,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         (UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId) context = await CreateAuthenticatedRoomAsync(cancellationToken);
-        DateOnly bookingDay = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(2));
+        DateOnly bookingDay = TestDay;
         DateTimeOffset midnight = new(bookingDay.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
         await SeedBookingAsync(context.RoomId, context.OtherUser.Id, midnight.AddHours(-1), midnight, cancellationToken);
 
@@ -225,7 +228,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         (UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId) context = await CreateAuthenticatedRoomAsync(cancellationToken);
-        DateOnly bookingDay = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(2));
+        DateOnly bookingDay = TestDay;
         DateTimeOffset midnight = new(bookingDay.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
         await SeedBookingAsync(context.RoomId, context.OtherUser.Id, midnight, midnight.AddHours(1), cancellationToken);
 

@@ -23,6 +23,14 @@ public sealed class PayForBookingHandler(AppDbContext thisDbContext, IMediator t
         {
             return BookingErrors.BookingAccessDenied(command.BookingId);
         }
+        DateTime now = DateTime.UtcNow;
+        if(booking.PaymentState is BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed
+           && booking.PendingPaymentExpireAt <= now)
+        {
+            booking.PaymentTime = now;
+            await thisDbContext.SaveChangesAsync(cancellationToken);
+            return BookingErrors.BookingCannotBePaid(command.BookingId);
+        }
         if(booking.Cancelled
            || booking.PaymentState is not (BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed))
         {
@@ -31,6 +39,10 @@ public sealed class PayForBookingHandler(AppDbContext thisDbContext, IMediator t
 
         ErrorOr<Unit> paymentResult = await thisMediator.Send(new PayCommand(command.Price, command.Currency), cancellationToken);
         booking.PaymentState = paymentResult.IsError ? BookingPaymentState.PaymentFailed : BookingPaymentState.PaymentSucceded;
+        if(!paymentResult.IsError)
+        {
+            booking.PaymentTime = DateTime.UtcNow;
+        }
         await thisDbContext.SaveChangesAsync(cancellationToken);
         return paymentResult;
     }

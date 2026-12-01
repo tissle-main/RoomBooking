@@ -34,7 +34,7 @@ public sealed class GetActiveBookingsHandler(
                  && !b.Cancelled
                  && (b.PaymentState == BookingPaymentState.NotRequired
                      || b.PaymentState == BookingPaymentState.PaymentSucceded
-                     || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt < now))
+                     || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt > now))
                  && b.StartTime < dayEnd
                  && b.EndTime > dayStart
         );
