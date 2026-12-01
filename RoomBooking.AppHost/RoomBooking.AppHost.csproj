@@ -13,6 +13,7 @@
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.0" />
     <PackageReference Include="Arshid.Aspire.ApiDocs.Extensions" Version="17.0.0.1" />
     <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
+    <PackageReference Include="CommunityToolkit.Aspire.Hosting.MailPit" Version="17.0.0" />
   </ItemGroup>
 
   <ItemGroup>

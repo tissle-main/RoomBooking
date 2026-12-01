@@ -16,6 +16,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     private Respawner Respawner { get; set; } = null!; //Init after InitializedAsync
     private Uri? WebBaseAddress { get; set; }
     public HttpClient HttpClient { get; private set; } = null!; //Init after InitializedAsync
+    public HttpClient MailpitHttpClient { get; private set; } = null!; //Init after InitializedAsync
 
     public async ValueTask ExecuteDbContextAsync(Func<AppDbContext, ValueTask> func)
     {
@@ -64,6 +65,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         {
             BaseAddress = WebBaseAddress
         };
+        MailpitHttpClient = base.CreateHttpClient(AppHostResources.Mailpit);
 
         ConnectionString = await base.GetConnectionStringAsync(AppHostResources.AppDatabase) ?? throw new NullReferenceException("ConnectionString is null");
         DbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;
@@ -86,6 +88,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     public override async ValueTask DisposeAsync()
     {
         await ResetAsync(base.RunCancellationToken);
+        MailpitHttpClient.Dispose();
         await base.DisposeAsync();
     }
     #endregion

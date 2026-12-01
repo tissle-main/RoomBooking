@@ -7,10 +7,11 @@ using RoomBooking.WebAPI.Features.Rooms;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
+using RoomBooking.WebAPI.Features.Email.Services;
 
 namespace RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
-public sealed class CreateBookingHandler(AppDbContext thisDbContext) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
+public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEmailFactory emailFactory) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
 {
     #region ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
     public async ValueTask<ErrorOr<BookingDto>> Handle(CreateBookingCommand command, CancellationToken cancellationToken)
@@ -48,6 +49,12 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext) : ICommandH
         }
 
         await thisDbContext.Bookings.AddAsync(booking, cancellationToken);
+        if(booking.PaymentState == BookingPaymentState.NotRequired)
+        {
+            string recipient = command.User.Email
+                ?? throw new InvalidOperationException($"User {booking.UserId} does not have an email address.");
+            await thisDbContext.EmailOutbox.AddAsync(emailFactory.Create(booking, room, recipient), cancellationToken);
+        }
         await thisDbContext.SaveChangesAsync(cancellationToken);
         return BookingDto.FromSource(booking);
     }

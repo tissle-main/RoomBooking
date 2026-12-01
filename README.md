@@ -23,6 +23,23 @@ dotnet user-secrets set "RefreshToken:ExpireDays" "7"
 
 Run the commands from the repository root. User secrets are for local development; use a secure configuration provider for deployed environments. Keep the signing key private and use a strong, randomly generated value.
 
+## Email and SMTP
+
+Aspire starts Mailpit using `CommunityToolkit.Aspire.Hosting.MailPit`. Its web UI is available on port `8025`, and it captures messages locally rather than delivering them externally. SMTP settings belong to the AppHost under `Email:Smtp`; AppHost forwards configured values to the Web API as environment variables. When Aspire provides Mailpit's endpoint, its dynamic host and port override the SMTP `Host` and `Port` values.
+
+For local runs, configure `Email:Smtp:From` and `Email:Smtp:EnableSsl` in `RoomBooking.AppHost/appsettings.Development.json` and `appsettings.Testing.json`. For a real SMTP server, use AppHost user secrets or environment variables instead of committing credentials:
+
+```powershell
+dotnet user-secrets set "Email:Smtp:Host" "smtp.example.com" --project .\RoomBooking.AppHost
+dotnet user-secrets set "Email:Smtp:Port" "587" --project .\RoomBooking.AppHost
+dotnet user-secrets set "Email:Smtp:From" "bookings@example.com" --project .\RoomBooking.AppHost
+dotnet user-secrets set "Email:Smtp:Username" "smtp-user" --project .\RoomBooking.AppHost
+dotnet user-secrets set "Email:Smtp:Password" "smtp-password" --project .\RoomBooking.AppHost
+dotnet user-secrets set "Email:Smtp:EnableSsl" "true" --project .\RoomBooking.AppHost
+```
+
+Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds.
+
 ## Authentication endpoints
 
 | Method | Endpoint | Description |

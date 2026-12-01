@@ -9,6 +9,7 @@ using RoomBooking.WebAPI.Features.Rooms;
 using RoomBooking.WebAPI.Features.Serilog;
 using RoomBooking.WebAPI.Features.Bookings;
 using RoomBooking.WebAPI.Features.Payment;
+using RoomBooking.WebAPI.Features.Email;
 using RoomBooking.WebAPI.Behaviors.Validation;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.EndpointExplorer;
@@ -23,7 +24,8 @@ public static class DIContainer
         new EndpointExplorerFeatureProvider(),
         new RoomFeatureProvider(),
         new BookingFeatureProvider(),
-        new PaymentFeatureProvider()
+        new PaymentFeatureProvider(),
+        new EmailFeatureProvider()
     ];
 
     public static void AddCQRS(this IServiceCollection services)

@@ -1,0 +1,71 @@
+using ErrorOr;
+using Microsoft.EntityFrameworkCore;
+using RoomBooking.Data;
+using RoomBooking.Data.Entities.EmailOutbox;
+
+namespace RoomBooking.WebAPI.Features.Email.Services;
+
+public sealed class EmailOutboxWorker(
+    IServiceScopeFactory scopeFactory,
+    IEmailSender emailSender,
+    ILogger<EmailOutboxWorker> logger
+) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if(logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Email outbox worker started. SMTP configured: {SmtpConfigured}", emailSender.IsConfigured);
+        }
+        using PeriodicTimer timer = new(EmailOutboxWorkerConstants.PollingInterval);
+        do
+        {
+            if(emailSender.IsConfigured)
+            {
+                await ProcessNextAsync(stoppingToken);
+            }
+        }
+        while(await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private async Task ProcessNextAsync(CancellationToken cancellationToken)
+    {
+        await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
+        AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        DateTime now = DateTime.UtcNow;
+        EmailOutboxEntity? email = await dbContext.EmailOutbox
+            .Where(item => item.SentAt == null && item.NextAttemptAt <= now)
+            .OrderBy(item => item.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        if(email is null)
+        {
+            return;
+        }
+
+        ErrorOr<Success> sendResult = await emailSender.SendAsync(email, cancellationToken);
+        if(sendResult.IsError)
+        {
+            email.Attempts++;
+            string error = string.Join(Environment.NewLine, sendResult.Errors.Select(item => $"{item.Code}: {item.Description}"));
+            email.LastError = error.Length <= EmailOutboxEntityConstraints.LastErrorMaxLength
+                ? error
+                : error[..EmailOutboxEntityConstraints.LastErrorMaxLength];
+            TimeSpan retryDelay = GetRetryDelay(email.Attempts);
+            email.NextAttemptAt = DateTime.UtcNow.Add(retryDelay);
+            logger.LogError("Failed to send outbox email {EmailId}: {DeliveryError}; retrying in {RetryDelaySeconds} seconds", email.Id, error, retryDelay.TotalSeconds);
+        }
+        else
+        {
+            email.SentAt = DateTime.UtcNow;
+            email.LastError = null;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private static TimeSpan GetRetryDelay(int attempts)
+    {
+        double delaySeconds = Math.Pow(2, Math.Min(attempts, EmailOutboxWorkerConstants.MaximumRetryExponent));
+        return TimeSpan.FromSeconds(Math.Min(EmailOutboxWorkerConstants.MaximumRetryDelaySeconds, delaySeconds));
+    }
+}
