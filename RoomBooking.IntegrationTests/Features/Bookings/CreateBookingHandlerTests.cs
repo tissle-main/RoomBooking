@@ -17,7 +17,20 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 {
-    private static Faker Faker { get; } = new();
+    private static DateTimeOffset BookingStartTime { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
+    private static DateTimeOffset BookingEndTime { get; } = new(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private async ValueTask<Guid> GetRoomIdAsync(CancellationToken cancellationToken)
+    {
+        return await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            return await db.Rooms.OrderBy(room => room.Name).Select(room => room.Id).FirstAsync(cancellationToken);
+        });
+    }
+    private static Faker<BookingEntity> CreateBookingFaker(Guid roomId)
+    {
+        return new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStartTime, BookingEndTime);
+    }
 
     [Test]
     [Arguments(true, BookingPaymentState.NotRequired)]
@@ -29,12 +42,12 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
         Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
         {
-            RoomEntity room = await db.Rooms.FirstAsync(cancellationToken);
+            RoomEntity room = await db.Rooms.OrderBy(room => room.Name).FirstAsync(cancellationToken);
             room.IsFree = roomIsFree;
             await db.SaveChangesAsync(cancellationToken);
             return room.Id;
         });
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid(roomId));
+        CreateBookingCommand command = new(CreateBookingFaker(roomId));
         DateTime beforeCreate = DateTime.UtcNow;
 
         //Act
@@ -65,27 +78,23 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 
     [Test]
     [Arguments(0)]
-    [Arguments(1)]
-    [Arguments(-1)]
-    public async ValueTask Handler_ShouldFail_WhenOverlaps(int hourOffset, CancellationToken cancellationToken)
+    [Arguments(30)]
+    [Arguments(-30)]
+    public async ValueTask Handler_ShouldFail_WhenOverlaps(int minutesOffset, CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Guid[] roomIds = await db.Rooms.Select(r => r.Id).ToArrayAsync(cancellationToken);
-            return Faker.PickRandom(roomIds);
-        });
+        Guid roomId = await GetRoomIdAsync(cancellationToken);
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
-            return await new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id).SeedDatabaseAsync(db, cancellationToken);
+            return await CreateBookingFaker(roomId).WithUserId(user.Id).SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
         });
-        BookingEntity booking = Faker.PickRandom(bookings);
-        var command = new CreateBookingCommand(new Faker<BookingEntity>().Valid(booking.RoomId)) with
+        BookingEntity booking = bookings.Single();
+        var command = new CreateBookingCommand(CreateBookingFaker(booking.RoomId)) with
         {
-            StartTime = booking.StartTime.AddHours(hourOffset),
-            EndTime = booking.EndTime.AddHours(hourOffset)
+            StartTime = booking.StartTime.AddMinutes(minutesOffset),
+            EndTime = booking.EndTime.AddMinutes(minutesOffset)
         };
 
         //Act
@@ -111,12 +120,9 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            return await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken);
-        });
+        Guid roomId = await GetRoomIdAsync(cancellationToken);
         DateTime now = DateTime.UtcNow;
-        BookingEntity existingBooking = new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id)
+        BookingEntity existingBooking = CreateBookingFaker(roomId).WithUserId(user.Id)
             .WithPaymentState(existingPaymentState)
             .WithPendingPaymentExpiresAt(existingPaymentIsExpired ? now.AddMinutes(-1) : now.AddMinutes(10))
             .Generate();
@@ -125,7 +131,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
             await db.Bookings.AddAsync(existingBooking, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
         });
-        var command = new CreateBookingCommand(new Faker<BookingEntity>().Valid(roomId)) with
+        var command = new CreateBookingCommand(CreateBookingFaker(roomId)) with
         {
             StartTime = existingBooking.StartTime,
             EndTime = existingBooking.EndTime
@@ -150,7 +156,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid(Guid.NewGuid()));
+        CreateBookingCommand command = new(CreateBookingFaker(Guid.NewGuid()));
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
@@ -165,12 +171,8 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Guid[] roomIds = await db.Rooms.Select(r => r.Id).ToArrayAsync(cancellationToken);
-            return Faker.PickRandom(roomIds);
-        });
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid(roomId).WithEmptyTitle());
+        Guid roomId = await GetRoomIdAsync(cancellationToken);
+        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithEmptyTitle());
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
@@ -185,12 +187,8 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Guid[] roomIds = await db.Rooms.Select(r => r.Id).ToArrayAsync(cancellationToken);
-            return Faker.PickRandom(roomIds);
-        });
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid(roomId).WithTooLargeTitle());
+        Guid roomId = await GetRoomIdAsync(cancellationToken);
+        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithTooLargeTitle());
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
@@ -205,12 +203,8 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Guid[] roomIds = await db.Rooms.Select(r => r.Id).ToArrayAsync(cancellationToken);
-            return Faker.PickRandom(roomIds);
-        });
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid(roomId).WithInvalidBookingPeriod());
+        Guid roomId = await GetRoomIdAsync(cancellationToken);
+        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithBookingPeriod(BookingEndTime, BookingStartTime));
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
