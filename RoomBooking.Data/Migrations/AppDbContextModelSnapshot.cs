@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261125134156_PendingPaymentMigration";
+    public override string LastMigrationId => "20261201160000_AddBookingPaymentTime";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -146,6 +146,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int");
 
                 b.Property<DateTime>("PendingPaymentExpireAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime?>("PaymentTime")
                     .HasColumnType("datetime2");
 
                 b.Property<Guid>("RoomId")

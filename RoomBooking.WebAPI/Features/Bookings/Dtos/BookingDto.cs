@@ -9,7 +9,8 @@ namespace RoomBooking.WebAPI.Features.Bookings.Dtos;
         nameof(BookingEntity.Room),
         nameof(BookingEntity.User),
         nameof(BookingEntity.PaymentState),
-        nameof(BookingEntity.PendingPaymentExpireAt)
+        nameof(BookingEntity.PendingPaymentExpireAt),
+        nameof(BookingEntity.PaymentTime)
     ]
 )]
 public sealed partial class BookingDto : IBookingDto;

@@ -11,6 +11,7 @@ namespace RoomBooking.WebAPI.Features.Bookings.Dtos;
         nameof(BookingEntity.Cancelled),
         nameof(BookingEntity.PaymentState),
         nameof(BookingEntity.PendingPaymentExpireAt),
+        nameof(BookingEntity.PaymentTime),
         nameof(BookingEntity.RoomId),
         nameof(BookingEntity.UserId),
         nameof(BookingEntity.Room),

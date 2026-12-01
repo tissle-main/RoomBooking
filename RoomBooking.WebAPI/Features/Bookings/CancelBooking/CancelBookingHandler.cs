@@ -22,6 +22,11 @@ public sealed class CancelBookingHandler(AppDbContext thisDbContext) : ICommandH
         {
             return BookingErrors.BookingAccessDenied(command.BookingId);
         }
+        if(booking.PaymentState is BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed
+           && booking.PendingPaymentExpireAt <= DateTime.UtcNow)
+        {
+            return BookingErrors.BookingCannotBeCancelled(command.BookingId);
+        }
 
         booking.Cancelled = true;
         await thisDbContext.SaveChangesAsync(cancellationToken);

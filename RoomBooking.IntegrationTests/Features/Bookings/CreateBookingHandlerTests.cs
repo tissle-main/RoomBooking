@@ -19,6 +19,8 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 {
     private static DateTimeOffset BookingStartTime { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
     private static DateTimeOffset BookingEndTime { get; } = new(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private async ValueTask<Guid> GetRoomIdAsync(CancellationToken cancellationToken)
     {
@@ -66,6 +68,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
             await Assert.That(bookingEntity.EndTime).IsEqualTo(command.EndTime.ToUniversalTime());
             await Assert.That(bookingEntity.UserId).IsEqualTo(user.Id);
             await Assert.That(bookingEntity.PaymentState).IsEqualTo(expectedPaymentState);
+            await Assert.That(bookingEntity.PaymentTime).IsNull();
             if(expectedPaymentState == BookingPaymentState.PendingPayment)
             {
                 DateTime earliestExpiry = beforeCreate.AddMinutes(15);
@@ -107,8 +110,8 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     [Test]
     [Arguments(BookingPaymentState.NotRequired, false, true)]
     [Arguments(BookingPaymentState.PaymentSucceded, false, true)]
-    [Arguments(BookingPaymentState.PendingPayment, true, true)]
-    [Arguments(BookingPaymentState.PendingPayment, false, false)]
+    [Arguments(BookingPaymentState.PendingPayment, false, true)]
+    [Arguments(BookingPaymentState.PendingPayment, true, false)]
     [Arguments(BookingPaymentState.PaymentFailed, true, false)]
     public async ValueTask Handler_ShouldConsiderPaymentState_WhenCheckingOverlaps(
         BookingPaymentState existingPaymentState,
@@ -121,10 +124,9 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
         Guid roomId = await GetRoomIdAsync(cancellationToken);
-        DateTime now = DateTime.UtcNow;
         BookingEntity existingBooking = CreateBookingFaker(roomId).WithUserId(user.Id)
             .WithPaymentState(existingPaymentState)
-            .WithPendingPaymentExpiresAt(existingPaymentIsExpired ? now.AddMinutes(-1) : now.AddMinutes(10))
+            .WithPendingPaymentExpiresAt(existingPaymentIsExpired ? ExpiredPaymentAt : ActivePaymentExpiresAt)
             .Generate();
         await thisApp.ExecuteDbContextAsync(async db =>
         {
