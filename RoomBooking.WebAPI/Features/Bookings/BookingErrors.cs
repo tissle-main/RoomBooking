@@ -8,6 +8,7 @@ public static class BookingErrors
     public const string BookingOverlapsErrorCode = "Booking.Overlaps";
     public const string BookingAccessDeniedErrorCode = "Booking.AccessDenied";
     public const string BookingCannotBePaidErrorCode = "Booking.CannotBePaid";
+    public const string BookingCannotBeDownloadedErrorCode = "Booking.CannotBeDownloaded";
 
     public static Error BookingNotFound(Guid bookingId)
     {
@@ -24,5 +25,9 @@ public static class BookingErrors
     public static Error BookingCannotBePaid(Guid bookingId)
     {
         return Error.Conflict(BookingCannotBePaidErrorCode, $"Booking '{bookingId}' is cancelled, already paid, or does not require payment.");
+    }
+    public static Error BookingCannotBeDownloaded(Guid bookingId)
+    {
+        return Error.Failure(BookingCannotBeDownloadedErrorCode, $"Booking '{bookingId}' is cancelled or is not paid.");
     }
 }
