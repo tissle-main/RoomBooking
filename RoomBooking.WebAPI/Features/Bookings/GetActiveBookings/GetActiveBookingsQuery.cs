@@ -8,4 +8,4 @@ namespace RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 public sealed record class GetActiveBookingsQuery(
     Guid RoomId,
     DateOnly Day
-) : IQuery<ErrorOr<IEnumerable<BookingDto>>>, IAuthorizedBehaviorMessage;
+) : IQuery<ErrorOr<IEnumerable<IBookingDto>>>, IAuthorizedBehaviorMessage;

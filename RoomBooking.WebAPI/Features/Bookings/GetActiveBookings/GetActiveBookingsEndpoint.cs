@@ -5,6 +5,7 @@ using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Extensions;
 using Microsoft.AspNetCore.WebUtilities;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
+using System.Globalization;
 
 namespace RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
@@ -20,14 +21,14 @@ public static class GetActiveBookingsEndpoint
     )
     {
         GetActiveBookingsQuery query = new(roomId, day);
-        ErrorOr<IEnumerable<BookingDto>> errorOrBookings = await mediator.Send(query, cancellationToken);
+        ErrorOr<IEnumerable<IBookingDto>> errorOrBookings = await mediator.Send(query, cancellationToken);
         return errorOrBookings.ToHttpResult();
     }
     public static void MapGetActiveBookingsEndpoint(this WebApplication app)
     {
         RouteHandlerBuilder builder = app.MapGet(UrlPath, GetActiveBookings);
         builder.WithName(nameof(GetActiveBookings));
-        builder.Produces<IEnumerable<BookingDto>>(StatusCodes.Status200OK);
+        builder.Produces<IEnumerable<IBookingDto>>(StatusCodes.Status200OK);
         builder.ProducesProblem(StatusCodes.Status404NotFound);
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();
@@ -36,8 +37,8 @@ public static class GetActiveBookingsEndpoint
     private static string MakeSendableUrl(GetActiveBookingsQuery query)
     {
         IEnumerable<KeyValuePair<string, string?>> queryParams = [
-            new KeyValuePair<string, string?>(nameof(query.RoomId), query.RoomId.ToString()),
-            new KeyValuePair<string, string?>(nameof(query.Day), query.Day.ToString())
+            new KeyValuePair<string, string?>("roomId", query.RoomId.ToString()),
+            new KeyValuePair<string, string?>("day", query.Day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
         ];
         return QueryHelpers.AddQueryString(UrlPath, queryParams);
     }
@@ -49,7 +50,7 @@ public static class GetActiveBookingsEndpoint
     {
         return await httpClient.GetAsync(MakeSendableUrl(query), cancellationToken);
     }
-    public static async ValueTask<(HttpResponseMessage Message, BookingDto[]? Bookings)> SendGetActiveBookings2(
+    public static async ValueTask<(HttpResponseMessage Message, IBookingDto[]? Bookings)> SendGetActiveBookings2(
         this HttpClient httpClient,
         GetActiveBookingsQuery query,
         CancellationToken cancellationToken
@@ -58,7 +59,7 @@ public static class GetActiveBookingsEndpoint
         HttpResponseMessage message = await httpClient.SendGetActiveBookings(query, cancellationToken);
         if(message.IsSuccessStatusCode)
         {
-            BookingDto[]? dtos = await message.Content.ReadFromJsonAsync<BookingDto[]>(cancellationToken);
+            IBookingDto[]? dtos = await message.Content.ReadFromJsonAsync<IBookingDto[]>(cancellationToken);
             return (message, dtos);
         }
         return (message, null);
