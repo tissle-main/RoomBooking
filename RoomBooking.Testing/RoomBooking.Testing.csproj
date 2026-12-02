@@ -11,4 +11,8 @@
     <ProjectReference Include="..\RoomBooking.WebAPI\RoomBooking.WebAPI.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
+  </ItemGroup>
+
 </Project>

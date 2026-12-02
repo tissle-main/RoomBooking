@@ -11,7 +11,7 @@ using RoomBooking.WebAPI.Features.Email.Services;
 
 namespace RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
-public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEmailFactory emailFactory) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
+public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEmailFactory emailFactory, TimeProvider thisTimeProvider) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
 {
     #region ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
     public async ValueTask<ErrorOr<BookingDto>> Handle(CreateBookingCommand command, CancellationToken cancellationToken)
@@ -25,7 +25,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
         BookingEntity booking = command.ToSource();
         booking.UserId = command.User.Id;
         booking.PaymentState = room.IsFree ? BookingPaymentState.NotRequired : BookingPaymentState.PendingPayment;
-        DateTime now = DateTime.UtcNow;
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         if(booking.PaymentState == BookingPaymentState.PendingPayment)
         {
             booking.PendingPaymentExpireAt = now.AddMinutes(15);

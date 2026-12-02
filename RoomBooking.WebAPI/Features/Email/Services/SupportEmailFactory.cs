@@ -5,13 +5,14 @@ using RoomBooking.Data.Entities.Payments;
 
 namespace RoomBooking.WebAPI.Features.Email.Services;
 
-public sealed class SupportEmailFactory : ISupportEmailFactory
+public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISupportEmailFactory
 {
     public const string LatePaymentSubject = "Late booking payment";
 
     public EmailOutboxEntity CreateLatePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient)
     {
         DateTime receivedAt = DateTime.SpecifyKind(receivedAtUtc, DateTimeKind.Utc);
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         string nl = Environment.NewLine;
         return new EmailOutboxEntity
         {
@@ -22,8 +23,8 @@ public sealed class SupportEmailFactory : ISupportEmailFactory
                    + $"Payment attempt ID: {attempt.Id}{nl}"
                    + $"Provider payment ID: {attempt.ProviderPaymentId}{nl}"
                    + $"Confirmation received at (UTC): {receivedAt.ToString("O", CultureInfo.InvariantCulture)}",
-            CreatedAt = DateTime.UtcNow,
-            NextAttemptAt = DateTime.UtcNow
+            CreatedAt = now,
+            NextAttemptAt = now
         };
     }
 }

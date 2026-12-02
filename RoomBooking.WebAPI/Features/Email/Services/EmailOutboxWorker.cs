@@ -8,7 +8,8 @@ namespace RoomBooking.WebAPI.Features.Email.Services;
 public sealed class EmailOutboxWorker(
     IServiceScopeFactory scopeFactory,
     IEmailSender emailSender,
-    ILogger<EmailOutboxWorker> logger
+    ILogger<EmailOutboxWorker> logger,
+    TimeProvider timeProvider
 ) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -17,7 +18,7 @@ public sealed class EmailOutboxWorker(
         {
             logger.LogInformation("Email outbox worker started. SMTP configured: {SmtpConfigured}", emailSender.IsConfigured);
         }
-        using PeriodicTimer timer = new(EmailOutboxWorkerConstants.PollingInterval);
+        using PeriodicTimer timer = new(EmailOutboxWorkerConstants.PollingInterval, timeProvider);
         do
         {
             if(emailSender.IsConfigured)
@@ -41,11 +42,12 @@ public sealed class EmailOutboxWorker(
         while(await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    private async Task ProcessNextAsync(CancellationToken cancellationToken)
+    /// <summary>Sends the oldest due email, or schedules its next attempt if sending fails.</summary>
+    internal async Task ProcessNextAsync(CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
         AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        DateTime now = DateTime.UtcNow;
+        DateTime now = timeProvider.GetUtcNow().UtcDateTime;
         EmailOutboxEntity? email = await dbContext.EmailOutbox
             .Where(item => item.SentAt == null && item.NextAttemptAt <= now)
             .OrderBy(item => item.CreatedAt)
@@ -64,19 +66,19 @@ public sealed class EmailOutboxWorker(
                 ? error
                 : error[..EmailOutboxEntityConstraints.LastErrorMaxLength];
             TimeSpan retryDelay = GetRetryDelay(email.Attempts);
-            email.NextAttemptAt = DateTime.UtcNow.Add(retryDelay);
+            email.NextAttemptAt = timeProvider.GetUtcNow().UtcDateTime.Add(retryDelay);
             logger.LogError("Failed to send outbox email {EmailId}: {DeliveryError}; retrying in {RetryDelaySeconds} seconds", email.Id, error, retryDelay.TotalSeconds);
         }
         else
         {
-            email.SentAt = DateTime.UtcNow;
+            email.SentAt = timeProvider.GetUtcNow().UtcDateTime;
             email.LastError = null;
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    private static TimeSpan GetRetryDelay(int attempts)
+    internal static TimeSpan GetRetryDelay(int attempts)
     {
         double delaySeconds = Math.Pow(2, Math.Min(attempts, EmailOutboxWorkerConstants.MaximumRetryExponent));
         return TimeSpan.FromSeconds(Math.Min(EmailOutboxWorkerConstants.MaximumRetryDelaySeconds, delaySeconds));

@@ -7,7 +7,7 @@ using RoomBooking.WebAPI.Behaviors.Authorized;
 
 namespace RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 
-public sealed class CancelBookingHandler(AppDbContext thisDbContext) : ICommandHandler<CancelBookingCommand, ErrorOr<Unit>>
+public sealed class CancelBookingHandler(AppDbContext thisDbContext, TimeProvider thisTimeProvider) : ICommandHandler<CancelBookingCommand, ErrorOr<Unit>>
 {
     #region ICommandHandler<CancelBookingCommand, ErrorOr<Unit>>
     public async ValueTask<ErrorOr<Unit>> Handle(CancelBookingCommand command, CancellationToken cancellationToken)
@@ -23,7 +23,7 @@ public sealed class CancelBookingHandler(AppDbContext thisDbContext) : ICommandH
             return BookingErrors.BookingAccessDenied(command.BookingId);
         }
         if(booking.PaymentState is BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed
-           && booking.PendingPaymentExpireAt <= DateTime.UtcNow)
+           && booking.PendingPaymentExpireAt <= thisTimeProvider.GetUtcNow().UtcDateTime)
         {
             return BookingErrors.BookingCannotBeCancelled(command.BookingId);
         }

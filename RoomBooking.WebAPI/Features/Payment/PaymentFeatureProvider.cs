@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using RoomBooking.WebAPI.Features.Payment.Options;
 using RoomBooking.WebAPI.Features.Payment.Services;
@@ -15,7 +14,6 @@ public sealed class PaymentFeatureProvider : FeatureProvider
             .BindConfiguration(PaymentOptions.SectionName)
             .ValidateDataAnnotations()
             .ValidateOnStart();
-        builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<IWebhookSignatureVerifier, HmacWebhookSignatureVerifier>();
 
         string providerKey = $"{PaymentOptions.SectionName}:{nameof(PaymentOptions.Provider)}";

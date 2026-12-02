@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Extensions.Time.Testing;
 using RoomBooking.WebAPI.Features.Payment.Options;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using MsOptions = Microsoft.Extensions.Options.Options;
@@ -11,17 +12,9 @@ public sealed class HmacWebhookSignatureVerifierTests
     private static readonly DateTimeOffset Now = new(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
     private static readonly byte[] Body = Encoding.UTF8.GetBytes("""{"eventId":"evt_1","paymentId":"pay_1","type":"payment.succeeded","occurredAt":"2030-01-01T12:00:00Z"}""");
 
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow()
-        {
-            return now;
-        }
-    }
-
     private static HmacWebhookSignatureVerifier CreateVerifier(DateTimeOffset now)
     {
-        return new HmacWebhookSignatureVerifier(MsOptions.Create(new PaymentOptions { WebhookSecret = Secret }), new FixedTimeProvider(now));
+        return new HmacWebhookSignatureVerifier(MsOptions.Create(new PaymentOptions { WebhookSecret = Secret }), new FakeTimeProvider(now));
     }
 
     private static string Timestamp(DateTimeOffset time)

@@ -69,6 +69,11 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         }
     }
 
+    /// <summary>A context for running a handler in the test process, against the same database the Web API uses.</summary>
+    public AppDbContext CreateDbContext()
+    {
+        return new AppDbContext(DbOptions);
+    }
     public async ValueTask ExecuteDbContextAsync(Func<AppDbContext, ValueTask> func)
     {
         await using AppDbContext context = new(DbOptions);

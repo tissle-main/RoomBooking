@@ -13,7 +13,8 @@ public sealed class GenerateTokensHandler(
     AppDbContext thisDbContext,
     IOptionsSnapshot<RefreshTokenOptions> tokenOptions,
     IAccessTokenGenerator thisAccessTokenGenerator,
-    IRefreshTokenGenerator thisRefreshTokenGenerator
+    IRefreshTokenGenerator thisRefreshTokenGenerator,
+    TimeProvider thisTimeProvider
 ) : ICommandHandler<GenerateTokensCommand, ErrorOr<GenerateTokensResponse>>
 {
     #region ICommandHandler<GenerateTokensCommand, ErrorOr<GenerateTokensResponse>>
@@ -23,7 +24,7 @@ public sealed class GenerateTokensHandler(
         RefreshTokenEntity entity = new()
         {
             Value = refreshToken,
-            ExpiresAt = DateTime.UtcNow.AddDays(tokenOptions.Value.ExpireDays),
+            ExpiresAt = thisTimeProvider.GetUtcNow().UtcDateTime.AddDays(tokenOptions.Value.ExpireDays),
             UserId = command.User.Id,
         };
 

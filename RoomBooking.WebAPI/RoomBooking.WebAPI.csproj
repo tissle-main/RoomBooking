@@ -44,4 +44,9 @@
 	  <Folder Include="Features\Bookings\PayForBooking\" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="RoomBooking.UnitTests" />
+		<InternalsVisibleTo Include="RoomBooking.IntegrationTests" />
+	</ItemGroup>
+
 </Project>
