@@ -65,68 +65,15 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
     }
 
+    /// <summary>
+    /// Each validation rule is checked by the validator unit tests; this only checks that the endpoint runs the validator.
+    /// </summary>
     [Test]
-    public async ValueTask Handler_ShouldFail_WhenEmailIsInvalid(CancellationToken cancellationToken)
+    public async ValueTask Handler_ShouldFail_WhenCommandIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = TestCommands.LoginUser() with { Email = TestUsers.InvalidEmail };
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordTooShort(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.TooShortPassword);
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainUppercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutUppercase);
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainLowercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutLowercase);
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainDigits(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutDigits);
+        LoginUserCommand command = TestCommands.LoginUser(email: TestUsers.InvalidEmail);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);

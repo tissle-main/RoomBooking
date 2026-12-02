@@ -26,7 +26,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         await Assert.That(response).IsNotNull();
-        await Assert.That(string.IsNullOrWhiteSpace(response!.ProviderPaymentId)).IsFalse();
+        await Assert.That(response!.ProviderPaymentId).IsNotNullOrWhiteSpace();
         await Assert.That(response.Status).IsEqualTo(PaymentAttemptStatus.Pending);
         await thisApp.ExecuteDbContextAsync(async db =>
         {

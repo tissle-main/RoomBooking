@@ -57,7 +57,6 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
 
         //Assert
-        await Assert.That(users.Length).IsEqualTo(2);
         return new StorylineAccounts(users[0], users[1]);
     }
 
@@ -95,7 +94,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        await Assert.That(calendar.Contains($"UID:{bookingId:D}")).IsTrue();
+        await Assert.That(calendar).Contains($"UID:{bookingId:D}");
         return calendar;
     }
 
@@ -183,7 +182,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Assert
         await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        await Assert.That(calendar.Contains($"UID:{bookingId:D}")).IsTrue();
+        await Assert.That(calendar).Contains($"UID:{bookingId:D}");
     }
 
     private async ValueTask SecondAccountCannotDownloadFirstAccountsBookingAsync(

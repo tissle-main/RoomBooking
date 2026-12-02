@@ -131,15 +131,12 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
     }
 
+    /// <summary>A request that does not come from the provider: well-formed headers, but a signature made without the secret.</summary>
     [Test]
-    public async ValueTask MissingSignature_ShouldNotChangeBooking(CancellationToken cancellationToken)
+    public async ValueTask ForgedSignature_ShouldNotChangeBooking(CancellationToken cancellationToken)
     {
         StartedPayment started = await StartPaymentAsync(cancellationToken);
-        PaymentWebhookEvent webhookEvent = new($"evt_{Guid.NewGuid():N}", started.Payment.ProviderPaymentId, PaymentWebhookEventTypes.Succeeded, DateTimeOffset.UtcNow);
-        using HttpRequestMessage request = new(HttpMethod.Post, PaymentWebhookEndpoint.UrlPath)
-        {
-            Content = JsonContent.Create(webhookEvent)
-        };
+        using HttpRequestMessage request = CreateSuccessWebhookRequest(started);
         request.Headers.Add(PaymentWebhookHeaders.Timestamp, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
         request.Headers.Add(PaymentWebhookHeaders.Signature, $"{PaymentWebhookHeaders.SignaturePrefix}{new string('0', 64)}");
 
@@ -147,6 +144,28 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
+    }
+
+    [Test]
+    public async ValueTask MissingSignatureHeaders_ShouldNotChangeBooking(CancellationToken cancellationToken)
+    {
+        StartedPayment started = await StartPaymentAsync(cancellationToken);
+        using HttpRequestMessage request = CreateSuccessWebhookRequest(started);
+
+        using HttpResponseMessage response = await thisApp.HttpClient.SendAsync(request, cancellationToken);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await AssertUnchangedAsync(started.BookingId, cancellationToken);
+    }
+
+    /// <summary>A success event for the started payment, without signature headers.</summary>
+    private static HttpRequestMessage CreateSuccessWebhookRequest(StartedPayment started)
+    {
+        PaymentWebhookEvent webhookEvent = new($"evt_{Guid.NewGuid():N}", started.Payment.ProviderPaymentId, PaymentWebhookEventTypes.Succeeded, DateTimeOffset.UtcNow);
+        return new HttpRequestMessage(HttpMethod.Post, PaymentWebhookEndpoint.UrlPath)
+        {
+            Content = JsonContent.Create(webhookEvent)
+        };
     }
 
     [Test]
@@ -234,7 +253,7 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
         IReadOnlyList<JsonElement> messages = await thisApp.FindEmailsAsync(
             SupportAddress, SupportEmailFactory.LatePaymentSubject, started.BookingId.ToString(), cancellationToken
         );
-        await Assert.That(messages.Count).IsEqualTo(1);
+        await Assert.That(messages).Count().IsEqualTo(1);
     }
 
     private async ValueTask ExpireHoldAsync(Guid bookingId, CancellationToken cancellationToken)

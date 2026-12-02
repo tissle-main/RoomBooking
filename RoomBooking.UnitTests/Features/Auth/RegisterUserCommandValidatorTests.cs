@@ -25,7 +25,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenEmailIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = TestCommands.RegisterUser() with { Email = TestUsers.InvalidEmail };
+        RegisterUserCommand command = TestCommands.RegisterUser(email: TestUsers.InvalidEmail);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -35,49 +35,14 @@ public sealed class RegisterUserCommandValidatorTests
     }
 
     [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordTooShort(CancellationToken cancellationToken)
+    [Arguments(TestUsers.TooShortPassword)]
+    [Arguments(TestUsers.PasswordWithoutUppercase)]
+    [Arguments(TestUsers.PasswordWithoutLowercase)]
+    [Arguments(TestUsers.PasswordWithoutDigits)]
+    public async ValueTask Validator_ShouldNotPass_WhenPasswordBreaksARule(string password, CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.TooShortPassword);
-
-        //Act
-        TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainUppercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutUppercase);
-
-        //Act
-        TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainLowercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutLowercase);
-
-        //Act
-        TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainDigits(CancellationToken cancellationToken)
-    {
-        //Arrange
-        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits);
+        RegisterUserCommand command = TestCommands.RegisterUser(password: password);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);

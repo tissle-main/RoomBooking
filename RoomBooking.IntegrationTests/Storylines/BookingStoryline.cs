@@ -47,7 +47,6 @@ public sealed class BookingStoryline(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
 
         //Assert
-        await Assert.That(users.Length).IsEqualTo(2);
         await Assert.That(roomId).IsNotEqualTo(Guid.Empty);
         return new StorylineAccounts(users[0], users[1], roomId);
     }
@@ -101,7 +100,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
             //Assert
             await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
             await Assert.That(bookings).IsNotNull();
-            await Assert.That(bookings!.Length).IsEqualTo(1);
+            await Assert.That(bookings!).Count().IsEqualTo(1);
             await Assert.That(bookings.OfType<BookingDto>().ToArray()).IsEmpty();
             await Assert.That(bookings.OfType<BookingPeriodDto>().ToArray()).IsEquivalentTo(
                 [BookingPeriodDto.FromSource(storyline.FirstBooking)]
@@ -144,7 +143,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.IsSuccessStatusCode).IsTrue();
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     private async ValueTask SecondAccountCannotCancelFirstAccountBookingAsync(
@@ -189,7 +188,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
 
         //Assert
         await Assert.That(cancelMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That(bookingMessage.IsSuccessStatusCode).IsTrue();
+        await Assert.That(bookingMessage.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     private async ValueTask FirstBookingRemainsCancelledInDatabaseAsync(
