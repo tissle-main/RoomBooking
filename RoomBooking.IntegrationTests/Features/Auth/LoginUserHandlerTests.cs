@@ -1,4 +1,4 @@
-using Bogus;
+using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -41,7 +41,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         (_, string password) = await thisApp.AddUserAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPassword(password).Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: password);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -56,7 +56,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUserAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithEmail(user.Email!).Generate();
+        LoginUserCommand command = TestCommands.LoginUser(user.Email!, TestUsers.WrongPassword);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -70,7 +70,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithInvalidEmail().Generate();
+        LoginUserCommand command = TestCommands.LoginUser() with { Email = TestUsers.InvalidEmail };
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -84,7 +84,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithTooShortPassword().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.TooShortPassword);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -98,7 +98,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutUppercaseLetters().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutUppercase);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -112,7 +112,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutLowercaseLetters().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutLowercase);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
@@ -126,7 +126,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutDigits().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: TestUsers.PasswordWithoutDigits);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);

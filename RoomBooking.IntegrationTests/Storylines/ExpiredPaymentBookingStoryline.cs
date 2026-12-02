@@ -1,5 +1,5 @@
 using System.Net;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
@@ -100,7 +100,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
     private async ValueTask FirstAccountCannotPayExpiredBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Arrange
-        PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingId).Generate();
+        PayForBookingCommand command = TestCommands.PayForBooking(bookingId);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
@@ -148,6 +148,6 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
 
     private static CreateBookingCommand CreateBooking(Guid roomId)
     {
-        return new CreateBookingCommand(new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd));
+        return TestCommands.CreateBooking(roomId, BookingStart, BookingEnd);
     }
 }

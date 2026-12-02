@@ -1,5 +1,5 @@
 using System.Net;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
@@ -179,7 +179,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     private async ValueTask FirstAccountPaysAndDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Arrange
-        PayForBookingCommand payCommand = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingId).Generate();
+        PayForBookingCommand payCommand = TestCommands.PayForBooking(bookingId);
 
         //Act
         await thisApp.PayAndSucceedAsync(payCommand, cancellationToken);
@@ -209,6 +209,6 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
     private static CreateBookingCommand CreateBooking(Guid roomId)
     {
-        return new CreateBookingCommand(new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd));
+        return TestCommands.CreateBooking(roomId, BookingStart, BookingEnd);
     }
 }

@@ -1,5 +1,5 @@
 using System.Net;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
@@ -25,19 +25,16 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     )
     {
         Guid bookingRoomId = roomId ?? (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity booking = new Faker<BookingEntity>().Valid(bookingRoomId)
-            .WithUserId(user.Id)
-            .WithBookingPeriod(StartTime, EndTime)
-            .WithPaymentState(paymentState)
-            .Generate();
-        booking.Title = "Planning, meeting\r\nSecond line";
-        booking.Cancelled = cancelled;
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            await db.Bookings.AddAsync(booking, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-        });
-        return booking;
+        BookingEntity booking = TestBookings.Create(
+            bookingRoomId,
+            user.Id,
+            StartTime,
+            EndTime,
+            paymentState,
+            cancelled: cancelled,
+            title: "Planning, meeting\r\nSecond line"
+        );
+        return await thisApp.AddBookingAsync(booking, cancellationToken);
     }
 
     [Test]

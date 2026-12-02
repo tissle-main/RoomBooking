@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net.Http.Headers;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -26,7 +26,7 @@ public static class UserSeeder
         List<RegisterUserCommand> commands = [];
         for(int index = 0; index < count; index++)
         {
-            RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().Generate();
+            RegisterUserCommand command = TestCommands.RegisterUser();
             using HttpResponseMessage message = await app.HttpClient.SendRegisterUserAsync(command, cancellationToken);
             message.EnsureSuccessStatusCode();
             commands.Add(command);
@@ -56,7 +56,7 @@ public static class UserSeeder
         CancellationToken cancellationToken
     )
     {
-        LoginUserCommand login = new Faker<LoginUserCommand>().Valid().WithEmail(user.Email!).WithPassword(password);
+        LoginUserCommand login = TestCommands.LoginUser(user.Email!, password);
         using HttpResponseMessage response = await app.HttpClient.SendLoginUserAsync(login, cancellationToken);
         response.EnsureSuccessStatusCode();
 

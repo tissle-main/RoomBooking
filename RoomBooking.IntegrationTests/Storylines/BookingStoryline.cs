@@ -1,5 +1,5 @@
 ﻿using System.Net;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
@@ -217,6 +217,6 @@ public sealed class BookingStoryline(AppFixture thisApp)
 
     private static CreateBookingCommand CreateBooking(Guid roomId, DateTimeOffset start, DateTimeOffset end)
     {
-        return new CreateBookingCommand(new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(start, end));
+        return TestCommands.CreateBooking(roomId, start, end);
     }
 }

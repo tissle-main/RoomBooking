@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net;
 using TUnit.Assertions.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -36,23 +36,8 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         bool cancelled = false
     )
     {
-        return await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Faker<BookingEntity> faker = new Faker<BookingEntity>().Valid(roomId)
-                .WithUserId(userId)
-                .WithBookingPeriod(startTime, endTime)
-                .WithPaymentState(paymentState);
-            if(pendingPaymentExpiresAt is DateTime expiresAt)
-            {
-                faker.WithPendingPaymentExpiresAt(expiresAt);
-            }
-            if(cancelled)
-            {
-                faker.Cancelled();
-            }
-            List<BookingEntity> seeded = await faker.SeedDatabaseAsync(db, cancellationToken);
-            return seeded.Single();
-        });
+        BookingEntity booking = TestBookings.Create(roomId, userId, startTime, endTime, paymentState, pendingPaymentExpiresAt, cancelled);
+        return await thisApp.AddBookingAsync(booking, cancellationToken);
     }
     private async ValueTask<IBookingDto[]> GetBookingsForDayAsync(Guid roomId, DateOnly day, CancellationToken cancellationToken)
     {

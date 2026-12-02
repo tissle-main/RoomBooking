@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.EmailOutbox;
@@ -30,9 +30,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
 
         DateTimeOffset startTime = new(2030, 4, 5, 10, 30, 0, TimeSpan.Zero);
         DateTimeOffset endTime = new(2030, 4, 5, 12, 0, 0, TimeSpan.Zero);
-        BookingEntity booking = new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(startTime, endTime).Generate();
-        booking.Title = $"Email test {Guid.NewGuid():N}";
-        CreateBookingCommand createCommand = new(booking);
+        CreateBookingCommand createCommand = TestCommands.CreateBooking(roomId, startTime, endTime, title: $"Email test {Guid.NewGuid():N}");
 
         (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
         using(createResponse)
@@ -47,7 +45,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
                 await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
             await Assert.That(outboxCountBeforePayment).IsEqualTo(0);
 
-            PayForBookingCommand payCommand = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingDto!.Id).Generate();
+            PayForBookingCommand payCommand = TestCommands.PayForBooking(bookingDto!.Id);
             using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
             await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
             PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
@@ -83,10 +81,11 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
 
-        BookingEntity booking = new Faker<BookingEntity>().Valid(roomId)
-            .WithBookingPeriod(new DateTimeOffset(2030, 4, 5, 10, 30, 0, TimeSpan.Zero), new DateTimeOffset(2030, 4, 5, 12, 0, 0, TimeSpan.Zero))
-            .Generate();
-        CreateBookingCommand createCommand = new(booking);
+        CreateBookingCommand createCommand = TestCommands.CreateBooking(
+            roomId,
+            new DateTimeOffset(2030, 4, 5, 10, 30, 0, TimeSpan.Zero),
+            new DateTimeOffset(2030, 4, 5, 12, 0, 0, TimeSpan.Zero)
+        );
         (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
         using(createResponse)
         {

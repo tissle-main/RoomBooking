@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -15,7 +15,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser();
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -50,7 +50,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithInvalidEmail().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser() with { Email = TestUsers.InvalidEmail };
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -64,7 +64,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithTooShortPassword().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.TooShortPassword);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -78,7 +78,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutUppercaseLetters().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutUppercase);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -92,7 +92,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutLowercaseLetters().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutLowercase);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -106,7 +106,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutDigits().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);

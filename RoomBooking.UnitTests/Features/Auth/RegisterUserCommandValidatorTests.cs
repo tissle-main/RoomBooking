@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using FluentValidation.TestHelper;
 using RoomBooking.WebAPI.Features.Auth.Handlers.RegisterUser;
 
@@ -12,7 +12,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldPass_WhenCommandIsValid(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser();
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -25,7 +25,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenEmailIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithInvalidEmail().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser() with { Email = TestUsers.InvalidEmail };
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -38,7 +38,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenPasswordTooShort(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithTooShortPassword().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.TooShortPassword);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -51,7 +51,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainUppercaseLetters(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutUppercaseLetters().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutUppercase);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -64,7 +64,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainLowercaseLetters(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutLowercaseLetters().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutLowercase);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -77,7 +77,7 @@ public sealed class RegisterUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainDigits(CancellationToken cancellationToken)
     {
         //Arrange
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutDigits().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits);
 
         //Act
         TestValidationResult<RegisterUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
