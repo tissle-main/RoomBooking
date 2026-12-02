@@ -32,7 +32,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         DateTimeOffset endTime = new(2030, 4, 5, 12, 0, 0, TimeSpan.Zero);
         CreateBookingCommand createCommand = TestCommands.CreateBooking(roomId, startTime, endTime, title: $"Email test {Guid.NewGuid():N}");
 
-        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
+        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(createCommand, cancellationToken);
         using(createResponse)
         {
             await Assert.That(createResponse.IsSuccessStatusCode).IsTrue();
@@ -46,7 +46,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
             await Assert.That(outboxCountBeforePayment).IsEqualTo(0);
 
             PayForBookingCommand payCommand = TestCommands.PayForBooking(bookingDto!.Id);
-            using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
+            using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBookingAsync(payCommand, cancellationToken);
             await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
             PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
 
@@ -86,7 +86,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
             new DateTimeOffset(2030, 4, 5, 10, 30, 0, TimeSpan.Zero),
             new DateTimeOffset(2030, 4, 5, 12, 0, 0, TimeSpan.Zero)
         );
-        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
+        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(createCommand, cancellationToken);
         using(createResponse)
         {
             await Assert.That(createResponse.IsSuccessStatusCode).IsTrue();
@@ -94,7 +94,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         }
 
         PayForBookingCommand payCommand = new(bookingDto!.Id, 50m, "UAH");
-        using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
+        using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBookingAsync(payCommand, cancellationToken);
         await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
         PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
 

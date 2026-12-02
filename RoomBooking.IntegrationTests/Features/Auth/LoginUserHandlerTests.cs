@@ -20,7 +20,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         LoginUserCommand command = new(user.Email!, password);
 
         //Act
-        (HttpResponseMessage message, LoginUserResponse? response) = await thisApp.HttpClient.SendLoginUserAsync2(command, cancellationToken);
+        (HttpResponseMessage message, LoginUserResponse? response) = await thisApp.HttpClient.SendLoginUserAndReadAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);

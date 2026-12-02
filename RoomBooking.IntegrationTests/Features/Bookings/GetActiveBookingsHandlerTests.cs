@@ -14,8 +14,6 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
 {
     private static DateOnly TestDay { get; } = new(2030, 1, 3);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private async ValueTask<(UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId)> CreateAuthenticatedRoomAsync(CancellationToken cancellationToken)
     {
@@ -42,7 +40,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     private async ValueTask<IBookingDto[]> GetBookingsForDayAsync(Guid roomId, DateOnly day, CancellationToken cancellationToken)
     {
         GetActiveBookingsQuery query = new(roomId, day);
-        (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookings2(query, cancellationToken);
+        (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookingsAndReadAsync(query, cancellationToken);
         using(message)
         {
             await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -59,7 +57,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         GetActiveBookingsQuery query = new(Guid.NewGuid(), TestDay);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookings(query, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -125,7 +123,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
                 start.AddHours(2.5),
                 cancellationToken,
                 BookingPaymentState.PendingPayment,
-                ActivePaymentExpiresAt
+                TestBookings.ActivePaymentExpiresAt
             )
         );
         await SeedBookingAsync(
@@ -135,7 +133,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
             start.AddHours(3.5),
             cancellationToken,
             BookingPaymentState.PendingPayment,
-            ExpiredPaymentAt
+            TestBookings.ExpiredPaymentAt
         );
         await SeedBookingAsync(
             context.RoomId,

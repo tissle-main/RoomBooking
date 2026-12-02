@@ -14,31 +14,14 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStart { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEnd { get; } = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     [Test]
     public async ValueTask Handler_ShouldStartPayment_AndLeaveBookingPending(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: BookingPaymentState.PendingPayment,
-                pendingPaymentExpiresAt: ActivePaymentExpiresAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
         PayForBookingResponse? response = await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
@@ -61,7 +44,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         int outboxCount = await thisApp.ExecuteDbContextAsync(async db => await db.EmailOutbox.CountAsync(cancellationToken));
         await Assert.That(outboxCount).IsEqualTo(0);
 
-        using HttpResponseMessage repeatedPaymentMessage = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage repeatedPaymentMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
         await Assert.That(repeatedPaymentMessage.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
         int attemptCount = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
         await Assert.That(attemptCount).IsEqualTo(1);
@@ -71,25 +54,13 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldAllowNewAttempt_AfterFailedAttempt(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: BookingPaymentState.PendingPayment,
-                pendingPaymentExpiresAt: ActivePaymentExpiresAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
-        using HttpResponseMessage firstMessage = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage firstMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
         PayForBookingResponse first = (await firstMessage.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
         await thisApp.SimulateAsync("fail", first.ProviderPaymentId, cancellationToken);
 
-        using HttpResponseMessage secondMessage = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage secondMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(secondMessage.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         await thisApp.ExecuteDbContextAsync(async db =>
@@ -108,22 +79,10 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenPaymentExpirationHasPassed(BookingPaymentState paymentState, CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: paymentState,
-                pendingPaymentExpiresAt: ExpiredPaymentAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken, paymentState, TestBookings.ExpiredPaymentAt);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
         await thisApp.ExecuteDbContextAsync(async db =>
@@ -143,7 +102,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking();
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
@@ -155,7 +114,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await thisApp.AddUserAndLoginAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking();
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
@@ -177,7 +136,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
     }
@@ -200,7 +159,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         );
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
@@ -222,7 +181,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         );
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
@@ -234,7 +193,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await thisApp.AddUserAndLoginAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking() with { Price = -1m };
 
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
     }

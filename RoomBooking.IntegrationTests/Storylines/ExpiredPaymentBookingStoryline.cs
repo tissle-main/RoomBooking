@@ -14,10 +14,6 @@ namespace RoomBooking.IntegrationTests.Storylines;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStart { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEnd { get; } = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private sealed record StorylineAccounts(
         (UserEntity User, string Password) FirstAccount,
         (UserEntity User, string Password) SecondAccount,
@@ -41,9 +37,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
     private async ValueTask<StorylineAccounts> CreateAccountsAndAddPaidRoomAsync(CancellationToken cancellationToken)
     {
         //Arrange
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsersAsync(2, cancellationToken))
-            .OrderBy(account => account.User.Email)
-            .ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         RoomEntity paidRoom = await thisApp.AddRoomAsync(isFree: false, cancellationToken);
 
         //Act
@@ -57,10 +51,10 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
     private async ValueTask<BookingDto> FirstAccountBooksPaidRoomAsync(Guid roomId, CancellationToken cancellationToken)
     {
         //Arrange
-        CreateBookingCommand command = CreateBooking(roomId);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
         BookingDto? booking = message.IsSuccessStatusCode
             ? await message.Content.ReadFromJsonAsync<BookingDto>(cancellationToken)
             : null;
@@ -83,7 +77,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity booking = await db.Bookings.SingleAsync(item => item.Id == bookingId, cancellationToken);
-            booking.PendingPaymentExpireAt = ExpiredPaymentAt;
+            booking.PendingPaymentExpireAt = TestBookings.ExpiredPaymentAt;
             await db.SaveChangesAsync(cancellationToken);
         });
 
@@ -94,7 +88,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
                 .Select(item => (DateTime?)item.PendingPaymentExpireAt)
                 .SingleAsync(cancellationToken);
         });
-        await Assert.That(expiration).IsEqualTo(ExpiredPaymentAt);
+        await Assert.That(expiration).IsEqualTo(TestBookings.ExpiredPaymentAt);
     }
 
     private async ValueTask FirstAccountCannotPayExpiredBookingAsync(Guid bookingId, CancellationToken cancellationToken)
@@ -103,7 +97,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         PayForBookingCommand command = TestCommands.PayForBooking(bookingId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
@@ -122,10 +116,10 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
     {
         //Arrange
         await thisApp.AuthenticateAsAsync(accounts.SecondAccount.User, accounts.SecondAccount.Password, cancellationToken);
-        CreateBookingCommand command = CreateBooking(accounts.PaidRoomId);
+        CreateBookingCommand command = TestCommands.CreateBooking(accounts.PaidRoomId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
         BookingDto? booking = message.IsSuccessStatusCode
             ? await message.Content.ReadFromJsonAsync<BookingDto>(cancellationToken)
             : null;
@@ -138,16 +132,11 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
             bool secondAccountHasBooking = await db.Bookings.AnyAsync(
                 item => item.UserId == accounts.SecondAccount.User.Id
                         && item.RoomId == accounts.PaidRoomId
-                        && item.StartTime == BookingStart
-                        && item.EndTime == BookingEnd,
+                        && item.StartTime == TestBookings.DefaultStart
+                        && item.EndTime == TestBookings.DefaultEnd,
                 cancellationToken
             );
             await Assert.That(secondAccountHasBooking).IsTrue();
         });
-    }
-
-    private static CreateBookingCommand CreateBooking(Guid roomId)
-    {
-        return TestCommands.CreateBooking(roomId, BookingStart, BookingEnd);
     }
 }

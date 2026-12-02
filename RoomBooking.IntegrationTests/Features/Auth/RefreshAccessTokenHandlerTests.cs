@@ -1,3 +1,4 @@
+using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -23,7 +24,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
         thisApp.HttpClient.DefaultRequestHeaders.Add("Cookie", $"{HttpContextExtensions.RefreshTokenKey}={oldRefreshToken.Value}");
 
         //Act
-        (HttpResponseMessage message, RefreshAccessTokenResponse? response) = await thisApp.HttpClient.SendRefreshAccessTokenAsync2(cancellationToken);
+        (HttpResponseMessage message, RefreshAccessTokenResponse? response) = await thisApp.HttpClient.SendRefreshAccessTokenAndReadAsync(cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);

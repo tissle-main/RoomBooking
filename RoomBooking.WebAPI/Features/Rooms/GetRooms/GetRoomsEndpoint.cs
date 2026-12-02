@@ -18,8 +18,4 @@ public static class GetRoomsEndpoint
         builder.WithName(nameof(GetRooms));
         builder.Produces<IEnumerable<RoomDto>>();
     }
-    public static async ValueTask<RoomDto[]?> SendGetRoomsRequest(this HttpClient httpClient, CancellationToken cancellationToken)
-    {
-        return await httpClient.GetFromJsonAsync<RoomDto[]>(UrlPath, cancellationToken);
-    }
 }

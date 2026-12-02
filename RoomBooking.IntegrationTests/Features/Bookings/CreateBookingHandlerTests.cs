@@ -12,18 +12,9 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStartTime { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEndTime { get; } = new(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     private async ValueTask<Guid> AddPaidRoomAsync(CancellationToken cancellationToken)
     {
         return (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-    }
-    private static CreateBookingCommand CreateBooking(Guid roomId)
-    {
-        return TestCommands.CreateBooking(roomId, BookingStartTime, BookingEndTime);
     }
 
     [Test]
@@ -35,11 +26,11 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(roomIsFree, cancellationToken)).Id;
-        CreateBookingCommand command = CreateBooking(roomId);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
         DateTime beforeCreate = DateTime.UtcNow;
 
         //Act
-        (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBooking2(command, cancellationToken);
+        (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(command, cancellationToken);
         await Assert.That(message.IsSuccessStatusCode).IsTrue();
         await Assert.That(booking).IsNotNull();
 
@@ -76,17 +67,17 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         BookingEntity booking = await thisApp.AddBookingAsync(
-            TestBookings.Create(roomId, user.Id, BookingStartTime, BookingEndTime),
+            TestBookings.Create(roomId, user.Id),
             cancellationToken
         );
-        var command = CreateBooking(booking.RoomId) with
+        var command = TestCommands.CreateBooking(booking.RoomId) with
         {
             StartTime = booking.StartTime.AddMinutes(minutesOffset),
             EndTime = booking.EndTime.AddMinutes(minutesOffset)
         };
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
@@ -113,21 +104,21 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
             TestBookings.Create(
                 roomId,
                 user.Id,
-                BookingStartTime,
-                BookingEndTime,
+                TestBookings.DefaultStart,
+                TestBookings.DefaultEnd,
                 existingPaymentState,
-                existingPaymentIsExpired ? ExpiredPaymentAt : ActivePaymentExpiresAt
+                existingPaymentIsExpired ? TestBookings.ExpiredPaymentAt : TestBookings.ActivePaymentExpiresAt
             ),
             cancellationToken
         );
-        var command = CreateBooking(roomId) with
+        var command = TestCommands.CreateBooking(roomId) with
         {
             StartTime = existingBooking.StartTime,
             EndTime = existingBooking.EndTime
         };
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         if(shouldOverlap)
@@ -145,10 +136,10 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        CreateBookingCommand command = CreateBooking(Guid.NewGuid());
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid());
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -161,10 +152,10 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
-        CreateBookingCommand command = CreateBooking(roomId) with { Title = string.Empty };
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId) with { Title = string.Empty };
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
@@ -177,10 +168,10 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
-        CreateBookingCommand command = CreateBooking(roomId) with { Title = new string('a', BookingEntityConstaints.TitleMaxLength + 1) };
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId) with { Title = new string('a', BookingEntityConstaints.TitleMaxLength + 1) };
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
@@ -193,10 +184,10 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
-        CreateBookingCommand command = TestCommands.CreateBooking(roomId, start: BookingEndTime, end: BookingStartTime);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId, start: TestBookings.DefaultEnd, end: TestBookings.DefaultStart);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);

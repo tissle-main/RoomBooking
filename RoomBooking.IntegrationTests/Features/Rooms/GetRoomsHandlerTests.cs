@@ -1,4 +1,5 @@
-﻿using RoomBooking.Data.Entities.Rooms;
+﻿using RoomBooking.Testing;
+using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Rooms.Dtos;
 using RoomBooking.WebAPI.Features.Rooms.GetRooms;
@@ -20,7 +21,7 @@ public sealed class GetRoomsHandlerTests(AppFixture thisApp)
         ];
 
         //Act
-        RoomDto[]? rooms = await thisApp.HttpClient.SendGetRoomsRequest(cancellationToken);
+        RoomDto[]? rooms = await thisApp.HttpClient.GetRoomsAsync(cancellationToken);
 
         //Assert
         await Assert.That(rooms).IsNotNull();

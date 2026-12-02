@@ -1,3 +1,4 @@
+using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -18,7 +19,7 @@ public sealed class GenerateTokensHandlerTests(AppFixture thisApp)
         (UserEntity user, _) = await thisApp.AddUserAsync(cancellationToken);
 
         //Act
-        (HttpResponseMessage message, GenerateTokensResponse? response) = await thisApp.HttpClient.SendGenerateTokensAsync2(user, cancellationToken);
+        (HttpResponseMessage message, GenerateTokensResponse? response) = await thisApp.HttpClient.SendGenerateTokensAndReadAsync(user, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);

@@ -18,9 +18,6 @@ namespace RoomBooking.IntegrationTests.Features.Payment;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class PaymentWebhookTests(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStart { get; } = new(2030, 2, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEnd { get; } = new(2030, 2, 1, 11, 0, 0, TimeSpan.Zero);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     /// <summary>Support address from the AppHost's appsettings.Testing.json.</summary>
     private const string SupportAddress = "support@example.test";
 
@@ -253,22 +250,10 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     private async ValueTask<StartedPayment> StartPaymentAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: BookingPaymentState.PendingPayment,
-                pendingPaymentExpiresAt: ActivePaymentExpiresAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
 
-        using HttpResponseMessage response = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage response = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         PayForBookingResponse payment = (await response.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
         await Assert.That((await GetStateAsync(seededBooking.Id, cancellationToken)).BookingState).IsEqualTo(BookingPaymentState.PendingPayment);

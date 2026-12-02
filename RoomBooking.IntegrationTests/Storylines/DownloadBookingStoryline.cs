@@ -12,14 +12,11 @@ using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
-namespace RoomBooking.IntegrationTests.BookingStoryline;
+namespace RoomBooking.IntegrationTests.Storylines;
 
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingStoryline(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStart { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEnd { get; } = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-
     private sealed record StorylineAccounts(
         (UserEntity User, string Password) FirstAccount,
         (UserEntity User, string Password) SecondAccount
@@ -54,9 +51,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     private async ValueTask<StorylineAccounts> CreateAccountsAsync(CancellationToken cancellationToken)
     {
         //Arrange
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsersAsync(2, cancellationToken))
-            .OrderBy(account => account.User.Email)
-            .ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
 
         //Act
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
@@ -72,10 +67,10 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     )
     {
         //Arrange
-        CreateBookingCommand command = CreateBooking(roomId);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
         BookingDto? booking = message.IsSuccessStatusCode
             ? await message.Content.ReadFromJsonAsync<BookingDto>(cancellationToken)
             : null;
@@ -95,7 +90,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     private async ValueTask<string> FirstAccountDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
         string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
@@ -111,7 +106,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     )
     {
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
         string repeatedCalendar = await message.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
@@ -133,8 +128,8 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         CancelBookingCommand command = new(bookingId);
 
         //Act
-        using HttpResponseMessage cancelMessage = await thisApp.HttpClient.SendCancelBooking(command, cancellationToken);
-        using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage cancelMessage = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
+        using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
         await Assert.That(cancelMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
@@ -147,10 +142,10 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     )
     {
         //Arrange
-        CreateBookingCommand command = CreateBooking(roomId);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
         BookingDto? booking = message.IsSuccessStatusCode
             ? await message.Content.ReadFromJsonAsync<BookingDto>(cancellationToken)
             : null;
@@ -170,7 +165,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     private async ValueTask FirstAccountCannotDownloadUnpaidBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
@@ -183,7 +178,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Act
         await thisApp.PayAndSucceedAsync(payCommand, cancellationToken);
-        using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
         string calendar = await downloadMessage.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
@@ -201,14 +196,9 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(accounts.SecondAccount.User, accounts.SecondAccount.Password, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-    }
-
-    private static CreateBookingCommand CreateBooking(Guid roomId)
-    {
-        return TestCommands.CreateBooking(roomId, BookingStart, BookingEnd);
     }
 }

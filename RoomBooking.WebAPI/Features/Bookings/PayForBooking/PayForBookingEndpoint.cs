@@ -35,12 +35,4 @@ public static class PayForBookingEndpoint
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();
     }
-    public static async ValueTask<HttpResponseMessage> SendPayForBooking(
-        this HttpClient httpClient,
-        PayForBookingCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        return await httpClient.PostAsJsonAsync(UrlPath, command, cancellationToken);
-    }
 }

@@ -12,34 +12,17 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class CancelBookingHandlerTests(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStart { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEnd { get; } = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
     [Test]
     public async ValueTask Handler_CancelBooking(CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: BookingPaymentState.PendingPayment,
-                pendingPaymentExpiresAt: ActivePaymentExpiresAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
         Guid bookingId = seededBooking.Id;
         CancelBookingCommand command = new(bookingId);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
@@ -58,23 +41,11 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
-        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
-        BookingEntity seededBooking = await thisApp.AddBookingAsync(
-            TestBookings.Create(
-                roomId,
-                user.Id,
-                start: BookingStart,
-                end: BookingEnd,
-                paymentState: paymentState,
-                pendingPaymentExpiresAt: ExpiredPaymentAt
-            ),
-            cancellationToken
-        );
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken, paymentState, TestBookings.ExpiredPaymentAt);
         CancelBookingCommand command = new(seededBooking.Id);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
@@ -93,7 +64,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBooking(new CancelBookingCommand(Guid.NewGuid()), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(new CancelBookingCommand(Guid.NewGuid()), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -110,7 +81,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBooking(new CancelBookingCommand(seededBooking.Id), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(new CancelBookingCommand(seededBooking.Id), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
@@ -133,7 +104,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         CancelBookingCommand command = new(Guid.NewGuid());
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);

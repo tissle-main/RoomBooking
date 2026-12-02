@@ -36,14 +36,4 @@ public static class DownloadBookingCalendarEndpoint
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();
     }
-
-    public static async ValueTask<HttpResponseMessage> SendDownloadBookingCalendar(
-        this HttpClient httpClient,
-        Guid bookingId,
-        CancellationToken cancellationToken
-    )
-    {
-        string url = UrlPath.Replace("{id:guid}", bookingId.ToString(), StringComparison.Ordinal);
-        return await httpClient.GetAsync(url, cancellationToken);
-    }
 }

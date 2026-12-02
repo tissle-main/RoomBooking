@@ -13,9 +13,6 @@ namespace RoomBooking.IntegrationTests.Features.Bookings;
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
 {
-    private static readonly DateTimeOffset StartTime = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static readonly DateTimeOffset EndTime = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-
     private async ValueTask<BookingEntity> AddBookingAsync(
         UserEntity user,
         BookingPaymentState paymentState,
@@ -28,8 +25,8 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         BookingEntity booking = TestBookings.Create(
             bookingRoomId,
             user.Id,
-            StartTime,
-            EndTime,
+            TestBookings.DefaultStart,
+            TestBookings.DefaultEnd,
             paymentState,
             cancelled: cancelled,
             title: "Planning, meeting\r\nSecond line"
@@ -52,9 +49,9 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, room.Id);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
         string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
-        using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
         string repeatedCalendar = await repeatedMessage.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
@@ -77,7 +74,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(Guid.NewGuid(), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -93,7 +90,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
@@ -107,7 +104,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         await thisApp.AddUserAndLoginAsync(cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(Guid.NewGuid(), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -130,7 +127,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         BookingEntity booking = await AddBookingAsync(user, paymentState, cancelled, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
