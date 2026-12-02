@@ -1,9 +1,16 @@
 ﻿using ErrorOr;
-using Mediator;
 
 namespace RoomBooking.WebAPI.Features.Payment.Services;
 
 public interface IPaymentService
 {
-    public abstract ValueTask<ErrorOr<Unit>> PayAsync(decimal price, string currency, CancellationToken cancellationToken);
+    /// <summary>
+    /// Registers a payment with the provider. The final result arrives later through the webhook.
+    /// </summary>
+    public abstract ValueTask<ErrorOr<PaymentInitiation>> CreatePaymentAsync(
+        Guid attemptId,
+        decimal amount,
+        string currency,
+        CancellationToken cancellationToken
+    );
 }

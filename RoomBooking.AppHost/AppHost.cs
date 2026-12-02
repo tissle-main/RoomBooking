@@ -9,16 +9,27 @@ AppHostSettings settings = AppHostSettings.FromConfiguration(builder.Configurati
 
 IResourceBuilder<SqlServerServerResource> sqlserver = builder.AddSqlServer(AppHostResources.SqlServer).WithLifetime(ContainerLifetime.Persistent);
 IResourceBuilder<SqlServerDatabaseResource> appdb = sqlserver.AddDatabase(AppHostResources.AppDatabase);
+sqlserver.WithDbGate(dbGate => dbGate.WithLifetime(ContainerLifetime.Persistent), AppHostResources.DbGate);
 IResourceBuilder<MailPitContainerResource> mailpit = builder.AddMailPit(
     AppHostResources.Mailpit,
     httpPort: settings.Mailpit.HttpPort,
     smtpPort: settings.Mailpit.SmtpPort
-);
+).WithLifetime(ContainerLifetime.Persistent);
 IResourceBuilder<DotnetProjectResource> webapi = builder.AddDotnetProject(AppHostResources.WebAPI, "..\\RoomBooking.WebAPI");
+IResourceBuilder<DotnetProjectResource> paymentSimulator = builder.AddDotnetProject(AppHostResources.PaymentSimulator, "..\\RoomBooking.PaymentSimulator");
+IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(
+    AppHostResources.PaymentWebhookSecret,
+    new GenerateParameterDefault { MinLength = 32, Special = false },
+    secret: true,
+    persist: true
+);
 
 webapi.WithExternalHttpEndpoints();
 webapi.WithReference(appdb).WaitFor(appdb);
 webapi.WithReference(mailpit);
 webapi.WithSmtpEnvironment(settings.Email.Smtp);
+webapi.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator);
+paymentSimulator.WithExternalHttpEndpoints();
+paymentSimulator.WithScalar().WithSwagger().WithOpenApi();
 webapi.WithScalar(true).WithSwagger(true).WithOpenApi(true);
 await builder.Build().RunAsync();

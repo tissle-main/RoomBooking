@@ -22,7 +22,20 @@ public sealed class EmailOutboxWorker(
         {
             if(emailSender.IsConfigured)
             {
-                await ProcessNextAsync(stoppingToken);
+                try
+                {
+                    await ProcessNextAsync(stoppingToken);
+                }
+                catch(DbUpdateConcurrencyException exception)
+                {
+                    //The outbox row was deleted or changed while it was being sent.
+                    logger.LogWarning(exception, "Outbox email changed while it was being processed; skipping it.");
+                }
+                catch(Exception exception) when (!stoppingToken.IsCancellationRequested)
+                {
+                    //An unhandled exception in a BackgroundService stops the whole API, so one bad iteration must not escape.
+                    logger.LogError(exception, "Email outbox iteration failed.");
+                }
             }
         }
         while(await timer.WaitForNextTickAsync(stoppingToken));

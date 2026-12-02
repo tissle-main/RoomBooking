@@ -17,14 +17,18 @@ public static class PayForBookingEndpoint
         CancellationToken cancellationToken
     )
     {
-        ErrorOr<Unit> errorOrNothing = await mediator.Send(command, cancellationToken);
-        return errorOrNothing.ToHttpResult();
+        ErrorOr<PayForBookingResponse> result = await mediator.Send(command, cancellationToken);
+        //202: the provider reports the final result later through the webhook.
+        return result.IsError
+            ? Results.Problem(result.Errors.ToProblemDetails())
+            : Results.Accepted(value: result.Value);
     }
     public static void MapPayForBookingEndpoint(this WebApplication app)
     {
         RouteHandlerBuilder builder = app.MapPost(UrlPath, PayForBooking);
         builder.WithName(nameof(PayForBooking));
-        builder.Produces(StatusCodes.Status204NoContent);
+        builder.Produces<PayForBookingResponse>(StatusCodes.Status202Accepted);
+        builder.ProducesProblem(StatusCodes.Status400BadRequest);
         builder.ProducesProblem(StatusCodes.Status404NotFound);
         builder.ProducesProblem(StatusCodes.Status409Conflict);
         builder.AddValidationBehaviorProductionProblems();

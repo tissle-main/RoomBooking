@@ -1,0 +1,23 @@
+@simulator = http://localhost:5190
+@paymentId = latest
+
+### List payments known to the provider
+GET {{simulator}}/payments
+
+### Successful payment
+POST {{simulator}}/sim/payments/{{paymentId}}/succeed
+
+### Declined payment
+POST {{simulator}}/sim/payments/{{paymentId}}/fail
+
+### Redeliver the last event with the same event id
+POST {{simulator}}/sim/payments/{{paymentId}}/redeliver
+
+### Late failure after a success
+POST {{simulator}}/sim/payments/{{paymentId}}/late-fail
+
+### Event signed with a wrong secret (API answers 401)
+POST {{simulator}}/sim/payments/{{paymentId}}/succeed?invalidSignature=true
+
+### Signed event for a payment id that the API does not know (API answers 404)
+POST {{simulator}}/sim/unknown-payment

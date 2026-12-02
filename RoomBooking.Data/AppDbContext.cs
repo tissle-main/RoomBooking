@@ -6,6 +6,7 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.RefreshTokens;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using RoomBooking.Data.Entities.EmailOutbox;
+using RoomBooking.Data.Entities.Payments;
 
 namespace RoomBooking.Data;
 
@@ -27,6 +28,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> thisOptions) : I
     public DbSet<EmailOutboxEntity> EmailOutbox
     {
         get => field ??= base.Set<EmailOutboxEntity>();
+    }
+    public DbSet<PaymentAttemptEntity> PaymentAttempts
+    {
+        get => field ??= base.Set<PaymentAttemptEntity>();
+    }
+    public DbSet<PaymentWebhookEventEntity> PaymentWebhookEvents
+    {
+        get => field ??= base.Set<PaymentWebhookEventEntity>();
     }
     #endregion
 

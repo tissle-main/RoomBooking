@@ -23,6 +23,10 @@ dotnet user-secrets set "RefreshToken:ExpireDays" "7"
 
 Run the commands from the repository root. User secrets are for local development; use a secure configuration provider for deployed environments. Keep the signing key private and use a strong, randomly generated value.
 
+## Database console
+
+Aspire starts DbGate (`roombooking-dbgate`) next to SQL Server using `CommunityToolkit.Aspire.Hosting.SqlServer.Extensions`. Open it from the Aspire dashboard: the SQL Server connection is configured automatically, so you can browse tables such as `Bookings`, `PaymentAttempts`, and `PaymentWebhookEvents` and run SQL queries in its query editor. Integration tests remove the DbGate resource (`AppFixture.ResourcesToRemove`), so they do not wait for its container.
+
 ## Email and SMTP
 
 Aspire starts Mailpit using `CommunityToolkit.Aspire.Hosting.MailPit`. Its web UI is available on port `8025`, and it captures messages locally rather than delivering them externally. SMTP settings belong to the AppHost under `Email:Smtp`; AppHost forwards configured values to the Web API as environment variables. When Aspire provides Mailpit's endpoint, its dynamic host and port override the SMTP `Host` and `Port` values.
@@ -39,6 +43,65 @@ dotnet user-secrets set "Email:Smtp:EnableSsl" "true" --project .\RoomBooking.Ap
 ```
 
 Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds.
+
+## Payments and the provider simulator
+
+Payment is asynchronous. `POST /api/bookings/pay` creates a payment attempt, registers it with the provider, and answers `202 Accepted` with `attemptId` and `providerPaymentId`. The booking stays in `PendingPayment`. The provider reports the result later at `POST /api/payments/webhook`:
+
+- A booking can be paid only while its 15-minute hold (`PendingPaymentExpireAt`) is active. Paying an expired booking returns `409 Conflict`, because the period is no longer reserved.
+- `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking; it is logged as needing a refund.
+- `payment.failed` marks the attempt `Failed` and the booking `PaymentFailed`. A failure that arrives after a success of the same attempt is recorded and ignored.
+- Each provider event id is stored in `PaymentWebhookEvents`, so a repeated delivery (even after an API restart) changes nothing. A second success for an already succeeded attempt is also ignored.
+- Events with a missing, expired, or invalid signature get `401`. Events for unknown payment ids get `404`. Neither changes any booking.
+
+### Signature
+
+The provider signs `"{timestamp}.{raw body}"` with HMAC-SHA256 using the shared secret and sends:
+
+```
+X-Webhook-Timestamp: 1764680000
+X-Webhook-Signature: sha256=<lowercase hex>
+```
+
+The API recomputes the signature over the raw request bytes, compares it in constant time, and rejects timestamps more than `Payment:WebhookToleranceSeconds` (default 300) away from the current time.
+
+### Configuration
+
+| Key (Web API) | Description |
+| --- | --- |
+| `Payment:Provider` | Payment implementation. Only `Simulator` (the local provider simulator) is available; the API refuses to start with any other value. |
+| `Payment:WebhookSecret` | Shared HMAC secret, at least 16 characters. Required. |
+| `Payment:WebhookToleranceSeconds` | Allowed clock difference for webhook timestamps. |
+| `Payment:SimulatorBaseUrl` | Simulator address, resolved through Aspire service discovery by default. |
+
+The AppHost sets these values. It forwards `Payment:Provider` from its own configuration (default `Simulator`) and generates the `payment-webhook-secret` parameter once, stores it in the AppHost user secrets, and passes it to both the Web API and the simulator. To use your own value:
+
+```powershell
+dotnet user-secrets set "Parameters:payment-webhook-secret" "replace-with-a-random-secret-of-at-least-32-characters" --project .\RoomBooking.AppHost
+```
+
+### Simulator commands
+
+The `roombooking-paymentsim` resource listens on `http://localhost:5190`. It keeps payments in memory and only sends a result when you ask it to. Send the commands from either:
+
+- Scalar (`/scalar`) or Swagger UI (`/swagger`) of the simulator, available in Development and linked from the `roombooking-paymentsim` resource in the Aspire dashboard;
+- `RoomBooking.PaymentSimulator/payment-sim.http`, runnable from Visual Studio, Rider, or VS Code.
+
+`{paymentId}` is a concrete `providerPaymentId` or `latest` for the most recent payment.
+
+| Command | Request |
+| --- | --- |
+| List payments | `GET /payments` |
+| Success | `POST /sim/payments/{paymentId}/succeed` |
+| Failure | `POST /sim/payments/{paymentId}/fail` |
+| Redeliver the last event (same event id) | `POST /sim/payments/{paymentId}/redeliver` |
+| Late failure after a success | `POST /sim/payments/{paymentId}/late-fail` |
+| Invalid signature (API answers `401`) | `POST /sim/payments/{paymentId}/succeed?invalidSignature=true` |
+| Unknown payment id (API answers `404`) | `POST /sim/unknown-payment` |
+
+Each command returns the webhook's status code and response, so you can see how the API handled the event.
+
+Demo: create a booking in a paid room, call `/api/bookings/pay`, send `succeed`, restart `roombooking-webapi` from the Aspire dashboard, then send `redeliver` and `late-fail`. The booking stays confirmed, and only one confirmation email is in Mailpit.
 
 ## Authentication endpoints
 
