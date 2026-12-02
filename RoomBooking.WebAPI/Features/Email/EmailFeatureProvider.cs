@@ -12,7 +12,12 @@ public sealed class EmailFeatureProvider : FeatureProvider
         builder.Services.AddOptions<SmtpOptions>()
             .BindConfiguration(SmtpOptions.SectionName)
             .Configure(options => ConfigureMailpitEndpoint(options, builder.Configuration));
+        builder.Services.AddOptions<SupportEmailOptions>()
+            .BindConfiguration(SupportEmailOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         builder.Services.AddSingleton<IBookingEmailFactory, BookingEmailFactory>();
+        builder.Services.AddSingleton<ISupportEmailFactory, SupportEmailFactory>();
         builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
         builder.Services.AddHostedService<EmailOutboxWorker>();
     }

@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
-namespace RoomBooking.IntegrationTests.Seeders;
+namespace RoomBooking.IntegrationTests.Clients;
 
 public static class PaymentSimulatorClient
 {

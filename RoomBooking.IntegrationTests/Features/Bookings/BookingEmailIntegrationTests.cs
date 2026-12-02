@@ -5,6 +5,7 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
+using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
@@ -75,13 +76,8 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         }
 
         string expectedSubject = $"Booking confirmed - {createCommand.Title}";
-        JsonElement message = await WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
-        string messageId = message.GetProperty("ID").GetString()!;
-        using HttpResponseMessage contentResponse = await thisApp.MailpitHttpClient.GetAsync($"/api/v1/message/{messageId}", cancellationToken);
-        contentResponse.EnsureSuccessStatusCode();
-        using JsonDocument content = await JsonDocument.ParseAsync(await contentResponse.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-
-        string body = content.RootElement.GetProperty("Text").GetString()!;
+        JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
+        string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
         await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
         await Assert.That(body).Contains(roomName);
         await Assert.That(body).Contains(startTime.UtcDateTime.ToString("O"));
@@ -176,36 +172,5 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
 
         return await thisApp.ExecuteDbContextAsync(async db =>
             await db.EmailOutbox.AsNoTracking().SingleOrDefaultAsync(item => item.Id == emailId, cancellationToken));
-    }
-
-    private async ValueTask<JsonElement> WaitForEmailAsync(string recipient, string subject, CancellationToken cancellationToken)
-    {
-        DateTime timeoutAt = DateTime.UtcNow.AddSeconds(45);
-        do
-        {
-            using HttpResponseMessage response = await thisApp.MailpitHttpClient.GetAsync("/api/v1/messages", cancellationToken);
-            response.EnsureSuccessStatusCode();
-            using JsonDocument messages = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-            foreach(JsonElement message in messages.RootElement.GetProperty("messages").EnumerateArray())
-            {
-                bool recipientMatches = message.GetProperty("To").EnumerateArray()
-                    .Any(address => address.GetProperty("Address").GetString() == recipient);
-                if(recipientMatches && message.GetProperty("Subject").GetString() == subject)
-                {
-                    return message.Clone();
-                }
-            }
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken);
-        }
-        while(DateTime.UtcNow < timeoutAt);
-
-        EmailOutboxEntity? outboxItem = await thisApp.ExecuteDbContextAsync(async db =>
-            await db.EmailOutbox.Where(item => item.Recipient == recipient && item.Subject == subject)
-                .OrderByDescending(item => item.CreatedAt)
-                .FirstOrDefaultAsync(cancellationToken));
-        throw new TimeoutException(
-            $"No email with subject '{subject}' was received for '{recipient}'. "
-            + $"Outbox state: sent at {outboxItem?.SentAt}, attempts {outboxItem?.Attempts}, last error '{outboxItem?.LastError}'."
-        );
     }
 }

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
+using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;

@@ -28,6 +28,7 @@ webapi.WithExternalHttpEndpoints();
 webapi.WithReference(appdb).WaitFor(appdb);
 webapi.WithReference(mailpit);
 webapi.WithSmtpEnvironment(settings.Email.Smtp);
+webapi.WithSupportEmailEnvironment(settings.Email.Support);
 webapi.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator);
 paymentSimulator.WithExternalHttpEndpoints();
 paymentSimulator.WithScalar().WithSwagger().WithOpenApi();

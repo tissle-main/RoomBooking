@@ -27,6 +27,10 @@ public sealed class AppHostSettings
                     Username = configuration["Email:Smtp:Username"],
                     Password = configuration["Email:Smtp:Password"],
                     EnableSsl = configuration.GetValue<bool?>("Email:Smtp:EnableSsl")
+                },
+                Support = new SupportSettings
+                {
+                    Address = configuration["Email:Support:Address"]
                 }
             },
             Payment = new PaymentSettings
