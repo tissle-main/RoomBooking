@@ -139,8 +139,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         {
             DbAdapter = DbAdapter.SqlServer,
             TablesToIgnore = [
-                "__EFMigrationsHistory",
-                nameof(AppDbContext.Rooms)
+                "__EFMigrationsHistory"
             ]
         });
     }

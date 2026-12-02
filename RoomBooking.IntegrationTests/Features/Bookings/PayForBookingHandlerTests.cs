@@ -6,14 +6,12 @@ using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
 [DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class PayForBookingHandlerTests(AppFixture thisApp)
@@ -29,7 +27,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
@@ -73,7 +71,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
@@ -106,7 +104,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
@@ -158,7 +156,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(users[0].User.Id)
@@ -179,7 +177,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id)
@@ -197,7 +195,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id)

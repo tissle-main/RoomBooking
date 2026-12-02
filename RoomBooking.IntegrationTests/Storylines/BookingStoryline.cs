@@ -5,7 +5,6 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -14,7 +13,6 @@ using RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
 namespace RoomBooking.IntegrationTests.Storylines;
 
-[DependsOn<RoomSeedingTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class BookingStoryline(AppFixture thisApp)
 {
@@ -51,13 +49,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2))
             .OrderBy(account => account.User.Email)
             .ToArray();
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(room => room.Name).FirstAsync(cancellationToken);
-            room.IsFree = true;
-            await db.SaveChangesAsync(cancellationToken);
-            return room.Id;
-        });
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: true, cancellationToken)).Id;
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
 
         //Assert

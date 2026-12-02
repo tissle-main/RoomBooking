@@ -6,7 +6,6 @@ using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -16,7 +15,6 @@ using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
 namespace RoomBooking.IntegrationTests.BookingStoryline;
 
-[DependsOn<RoomSeedingTests>]
 [DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingStoryline(AppFixture thisApp)
@@ -29,58 +27,30 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         (UserEntity User, string Password) SecondAccount
     );
 
-    private sealed record StorylineRooms(
-        RoomEntity FreeRoom,
-        bool OriginalFreeRoomState,
-        RoomEntity PaidRoom,
-        bool OriginalPaidRoomState
-    );
+    private sealed record StorylineRooms(RoomEntity FreeRoom, RoomEntity PaidRoom);
 
     [Test]
     public async ValueTask Run(CancellationToken cancellationToken)
     {
-        StorylineRooms rooms = await GetRoomsAsync(cancellationToken);
-        try
-        {
-            StorylineAccounts accounts = await CreateAccountsAsync(cancellationToken);
-            BookingDto freeBooking = await FirstAccountBooksFreeRoomAsync(rooms.FreeRoom.Id, cancellationToken);
-            string firstCalendar = await FirstAccountDownloadsBookingAsync(freeBooking.Id, cancellationToken);
-            await FirstAccountDownloadsSameBookingAgainAsync(freeBooking.Id, firstCalendar, cancellationToken);
-            await FirstAccountCannotDownloadCancelledBookingAsync(freeBooking.Id, cancellationToken);
+        StorylineRooms rooms = await AddRoomsAsync(cancellationToken);
+        StorylineAccounts accounts = await CreateAccountsAsync(cancellationToken);
+        BookingDto freeBooking = await FirstAccountBooksFreeRoomAsync(rooms.FreeRoom.Id, cancellationToken);
+        string firstCalendar = await FirstAccountDownloadsBookingAsync(freeBooking.Id, cancellationToken);
+        await FirstAccountDownloadsSameBookingAgainAsync(freeBooking.Id, firstCalendar, cancellationToken);
+        await FirstAccountCannotDownloadCancelledBookingAsync(freeBooking.Id, cancellationToken);
 
-            BookingDto paidBooking = await FirstAccountBooksPaidRoomAsync(rooms.PaidRoom.Id, cancellationToken);
-            await FirstAccountCannotDownloadUnpaidBookingAsync(paidBooking.Id, cancellationToken);
-            await FirstAccountPaysAndDownloadsBookingAsync(paidBooking.Id, cancellationToken);
-            await SecondAccountCannotDownloadFirstAccountsBookingAsync(accounts, paidBooking.Id, cancellationToken);
-        }
-        finally
-        {
-            await RestoreRoomStatesAsync(rooms, cancellationToken);
-        }
+        BookingDto paidBooking = await FirstAccountBooksPaidRoomAsync(rooms.PaidRoom.Id, cancellationToken);
+        await FirstAccountCannotDownloadUnpaidBookingAsync(paidBooking.Id, cancellationToken);
+        await FirstAccountPaysAndDownloadsBookingAsync(paidBooking.Id, cancellationToken);
+        await SecondAccountCannotDownloadFirstAccountsBookingAsync(accounts, paidBooking.Id, cancellationToken);
     }
 
-    private async ValueTask<StorylineRooms> GetRoomsAsync(CancellationToken cancellationToken)
+    private async ValueTask<StorylineRooms> AddRoomsAsync(CancellationToken cancellationToken)
     {
-        //Arrange
         await thisApp.ResetAsync(cancellationToken);
-
-        //Act
-        StorylineRooms rooms = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity[] availableRooms = await db.Rooms.OrderBy(room => room.Name).Take(2).ToArrayAsync(cancellationToken);
-            await Assert.That(availableRooms.Length).IsEqualTo(2);
-            bool originalFreeRoomState = availableRooms[0].IsFree;
-            bool originalPaidRoomState = availableRooms[1].IsFree;
-            availableRooms[0].IsFree = true;
-            availableRooms[1].IsFree = false;
-            await db.SaveChangesAsync(cancellationToken);
-            return new StorylineRooms(availableRooms[0], originalFreeRoomState, availableRooms[1], originalPaidRoomState);
-        });
-
-        //Assert
-        await Assert.That(rooms.FreeRoom.IsFree).IsTrue();
-        await Assert.That(rooms.PaidRoom.IsFree).IsFalse();
-        return rooms;
+        RoomEntity freeRoom = await thisApp.AddRoomAsync(isFree: true, cancellationToken);
+        RoomEntity paidRoom = await thisApp.AddRoomAsync(isFree: false, cancellationToken);
+        return new StorylineRooms(freeRoom, paidRoom);
     }
 
     private async ValueTask<StorylineAccounts> CreateAccountsAsync(CancellationToken cancellationToken)
@@ -237,18 +207,6 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-    }
-
-    private async ValueTask RestoreRoomStatesAsync(StorylineRooms rooms, CancellationToken cancellationToken)
-    {
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity freeRoom = await db.Rooms.SingleAsync(room => room.Id == rooms.FreeRoom.Id, cancellationToken);
-            RoomEntity paidRoom = await db.Rooms.SingleAsync(room => room.Id == rooms.PaidRoom.Id, cancellationToken);
-            freeRoom.IsFree = rooms.OriginalFreeRoomState;
-            paidRoom.IsFree = rooms.OriginalPaidRoomState;
-            await db.SaveChangesAsync(cancellationToken);
-        });
     }
 
     private static CreateBookingCommand CreateBooking(Guid roomId)

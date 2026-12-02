@@ -7,7 +7,6 @@ using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
@@ -17,7 +16,6 @@ using RoomBooking.WebAPI.Features.Payment.Webhook;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
 [DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
@@ -29,13 +27,8 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
-        (Guid roomId, string roomName) = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(item => item.Name).FirstAsync(cancellationToken);
-            room.IsFree = !paymentRequired;
-            await db.SaveChangesAsync(cancellationToken);
-            return (room.Id, room.Name);
-        });
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: !paymentRequired, cancellationToken);
+        (Guid roomId, string roomName) = (room.Id, room.Name);
 
         DateTimeOffset startTime = new(2030, 4, 5, 10, 30, 0, TimeSpan.Zero);
         DateTimeOffset endTime = new(2030, 4, 5, 12, 0, 0, TimeSpan.Zero);
@@ -90,13 +83,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(item => item.Name).FirstAsync(cancellationToken);
-            room.IsFree = false;
-            await db.SaveChangesAsync(cancellationToken);
-            return room.Id;
-        });
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
 
         BookingEntity booking = new Faker<BookingEntity>().Valid(roomId)
             .WithBookingPeriod(new DateTimeOffset(2030, 4, 5, 10, 30, 0, TimeSpan.Zero), new DateTimeOffset(2030, 4, 5, 12, 0, 0, TimeSpan.Zero))

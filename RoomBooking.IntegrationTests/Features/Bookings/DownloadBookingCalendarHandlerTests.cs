@@ -2,16 +2,15 @@ using System.Net;
 using Bogus;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
+using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
 [DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
@@ -27,8 +26,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         Guid? roomId = null
     )
     {
-        Guid bookingRoomId = roomId ?? await thisApp.ExecuteDbContextAsync(async db =>
-            await db.Rooms.Select(room => room.Id).FirstAsync(cancellationToken));
+        Guid bookingRoomId = roomId ?? (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         BookingEntity booking = new Faker<BookingEntity>().Valid(bookingRoomId)
             .WithUserId(user.Id)
             .WithBookingPeriod(StartTime, EndTime)
@@ -55,45 +53,26 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        (Guid roomId, string originalRoomName) = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            var room = await db.Rooms.FirstAsync(cancellationToken);
-            string previousName = room.Name;
-            room.Name = "Room, 1\nNorth wing";
-            await db.SaveChangesAsync(cancellationToken);
-            return (room.Id, previousName);
-        });
-        BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, roomId);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: paymentState == BookingPaymentState.NotRequired, cancellationToken, name: "Room, 1\nNorth wing");
+        BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, room.Id);
 
-        try
-        {
-            //Act
-            using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
-            string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
-            using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
-            string repeatedCalendar = await repeatedMessage.Content.ReadAsStringAsync(cancellationToken);
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
+        using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        string repeatedCalendar = await repeatedMessage.Content.ReadAsStringAsync(cancellationToken);
 
-            //Assert
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            await Assert.That(message.Content.Headers.ContentType?.MediaType).IsEqualTo("text/calendar");
-            await Assert.That(message.Content.Headers.ContentDisposition?.FileName).IsEqualTo($"booking-{booking.Id}.ics");
-            await Assert.That(calendar.Contains($"UID:{booking.Id:D}")).IsTrue();
-            await Assert.That(repeatedCalendar.Contains($"UID:{booking.Id:D}")).IsTrue();
-            await Assert.That(calendar.Contains("DESCRIPTION:")).IsFalse();
-            await Assert.That(calendar.Contains("SUMMARY:Planning\\, meeting\\nSecond line")).IsTrue();
-            await Assert.That(calendar.Contains("LOCATION:Room\\, 1\\nNorth wing")).IsTrue();
-            await Assert.That(calendar.Contains("DTSTART:20300101T100000Z")).IsTrue();
-            await Assert.That(calendar.Contains("DTEND:20300101T110000Z")).IsTrue();
-        }
-        finally
-        {
-            await thisApp.ExecuteDbContextAsync(async db =>
-            {
-                var room = await db.Rooms.SingleAsync(entity => entity.Id == roomId, cancellationToken);
-                room.Name = originalRoomName;
-                await db.SaveChangesAsync(cancellationToken);
-            });
-        }
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(message.Content.Headers.ContentType?.MediaType).IsEqualTo("text/calendar");
+        await Assert.That(message.Content.Headers.ContentDisposition?.FileName).IsEqualTo($"booking-{booking.Id}.ics");
+        await Assert.That(calendar.Contains($"UID:{booking.Id:D}")).IsTrue();
+        await Assert.That(repeatedCalendar.Contains($"UID:{booking.Id:D}")).IsTrue();
+        await Assert.That(calendar.Contains("DESCRIPTION:")).IsFalse();
+        await Assert.That(calendar.Contains("SUMMARY:Planning\\, meeting\\nSecond line")).IsTrue();
+        await Assert.That(calendar.Contains("LOCATION:Room\\, 1\\nNorth wing")).IsTrue();
+        await Assert.That(calendar.Contains("DTSTART:20300101T100000Z")).IsTrue();
+        await Assert.That(calendar.Contains("DTEND:20300101T110000Z")).IsTrue();
     }
 
     [Test]

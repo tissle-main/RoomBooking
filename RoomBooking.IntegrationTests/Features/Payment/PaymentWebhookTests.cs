@@ -7,7 +7,6 @@ using RoomBooking.Data.Entities.Payments;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
@@ -17,7 +16,6 @@ using RoomBooking.WebAPI.Features.Payment.Webhook;
 
 namespace RoomBooking.IntegrationTests.Features.Payment;
 
-[DependsOn<RoomSeedingTests>]
 [DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class PaymentWebhookTests(AppFixture thisApp)
@@ -258,7 +256,7 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db => await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken));
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
