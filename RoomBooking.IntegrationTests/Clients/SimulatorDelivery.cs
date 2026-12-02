@@ -2,7 +2,7 @@ using System.Net;
 using System.Text.Json;
 using RoomBooking.WebAPI.Features.Payment.Webhook;
 
-namespace RoomBooking.IntegrationTests.Seeders;
+namespace RoomBooking.IntegrationTests.Clients;
 
 /// <summary>What the simulator reports after it posted an event to the Room Booking webhook.</summary>
 public sealed record class SimulatorDelivery(

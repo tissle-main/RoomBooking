@@ -44,12 +44,20 @@ dotnet user-secrets set "Email:Smtp:EnableSsl" "true" --project .\RoomBooking.Ap
 
 Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds.
 
+### Support address
+
+`Email:Support:Address` (AppHost, forwarded to the Web API as `Email__Support__Address`) is where the support team is notified about late payments. Local runs and tests use `support@example.test`, configured in the AppHost `appsettings.Development.json` and `appsettings.Testing.json`; Mailpit captures these messages too. If no address is configured, the late payment is only logged. Set a real address for deployed environments:
+
+```powershell
+dotnet user-secrets set "Email:Support:Address" "support@example.com" --project .\RoomBooking.AppHost
+```
+
 ## Payments and the provider simulator
 
 Payment is asynchronous. `POST /api/bookings/pay` creates a payment attempt, registers it with the provider, and answers `202 Accepted` with `attemptId` and `providerPaymentId`. The booking stays in `PendingPayment`. The provider reports the result later at `POST /api/payments/webhook`:
 
 - A booking can be paid only while its 15-minute hold (`PendingPaymentExpireAt`) is active. Paying an expired booking returns `409 Conflict`, because the period is no longer reserved.
-- `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking; it is logged as needing a refund.
+- `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking: the booking stays expired, the customer gets no confirmation, and one email with the subject `Late booking payment` is queued to the support address. It contains the booking id, the payment attempt id, the provider payment id, and the time the confirmation was received (UTC), so the payment can be found and refunded. The email is queued in the same transaction as the event, so repeated deliveries of the event, or a second success for the same attempt, do not queue another one.
 - `payment.failed` marks the attempt `Failed` and the booking `PaymentFailed`. A failure that arrives after a success of the same attempt is recorded and ignored.
 - Each provider event id is stored in `PaymentWebhookEvents`, so a repeated delivery (even after an API restart) changes nothing. A second success for an already succeeded attempt is also ignored.
 - Events with a missing, expired, or invalid signature get `401`. Events for unknown payment ids get `404`. Neither changes any booking.

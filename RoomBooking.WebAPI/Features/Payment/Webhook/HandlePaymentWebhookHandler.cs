@@ -2,10 +2,12 @@ using ErrorOr;
 using Mediator;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using RoomBooking.Data;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.Data.Entities.Rooms;
+using RoomBooking.WebAPI.Features.Email.Options;
 using RoomBooking.WebAPI.Features.Email.Services;
 
 namespace RoomBooking.WebAPI.Features.Payment.Webhook;
@@ -13,6 +15,8 @@ namespace RoomBooking.WebAPI.Features.Payment.Webhook;
 public sealed class HandlePaymentWebhookHandler(
     AppDbContext thisDbContext,
     IBookingEmailFactory thisEmailFactory,
+    ISupportEmailFactory thisSupportEmailFactory,
+    IOptions<SupportEmailOptions> thisSupportEmailOptions,
     TimeProvider thisTimeProvider,
     ILogger<HandlePaymentWebhookHandler> thisLogger
 ) : ICommandHandler<HandlePaymentWebhookCommand, ErrorOr<PaymentWebhookResponse>>
@@ -99,6 +103,10 @@ public sealed class HandlePaymentWebhookHandler(
                 "Payment attempt {AttemptId} succeeded, but booking {BookingId} is no longer valid and was not confirmed. A refund is required.",
                 attempt.Id, booking.Id
             );
+            if(IsHoldExpired(booking, now))
+            {
+                await QueueLatePaymentEmailAsync(attempt, booking, now, cancellationToken);
+            }
             return PaymentWebhookEventOutcome.Applied;
         }
 
@@ -134,10 +142,42 @@ public sealed class HandlePaymentWebhookHandler(
         return PaymentWebhookEventOutcome.Applied;
     }
 
+    /// <summary>
+    /// Queues the support notification in the same transaction as the webhook event, so a repeated or parallel delivery
+    /// of the same event cannot queue a second one.
+    /// </summary>
+    private async ValueTask QueueLatePaymentEmailAsync(
+        PaymentAttemptEntity attempt,
+        BookingEntity booking,
+        DateTime receivedAt,
+        CancellationToken cancellationToken
+    )
+    {
+        SupportEmailOptions supportOptions = thisSupportEmailOptions.Value;
+        if(!supportOptions.IsConfigured)
+        {
+            thisLogger.LogWarning(
+                "Payment attempt {AttemptId} for booking {BookingId} succeeded late, but no support address is configured ('{Section}:Address').",
+                attempt.Id, booking.Id, SupportEmailOptions.SectionName
+            );
+            return;
+        }
+
+        await thisDbContext.EmailOutbox.AddAsync(
+            thisSupportEmailFactory.CreateLatePayment(booking, attempt, receivedAt, supportOptions.Address!),
+            cancellationToken
+        );
+    }
+
     private static bool CanConfirm(BookingEntity booking, DateTime now)
     {
         return !booking.Cancelled
                && booking.PaymentState is BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed
-               && booking.PendingPaymentExpireAt > now;
+               && !IsHoldExpired(booking, now);
+    }
+
+    private static bool IsHoldExpired(BookingEntity booking, DateTime now)
+    {
+        return booking.PendingPaymentExpireAt <= now;
     }
 }

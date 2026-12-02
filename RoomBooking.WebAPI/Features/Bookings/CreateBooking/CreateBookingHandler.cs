@@ -28,7 +28,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
         DateTime now = DateTime.UtcNow;
         if(booking.PaymentState == BookingPaymentState.PendingPayment)
         {
-            booking.PendingPaymentExpireAt = now.AddMinutes(15);
+            booking.PendingPaymentExpireAt = now.AddMinutes(1);
         }
         booking.StartTime = booking.StartTime.ToUniversalTime();
         booking.EndTime = booking.EndTime.ToUniversalTime();

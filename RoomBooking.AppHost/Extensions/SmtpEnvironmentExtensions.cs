@@ -38,4 +38,17 @@ public static class SmtpEnvironmentExtensions
 
         return webApi;
     }
+
+    public static IResourceBuilder<DotnetProjectResource> WithSupportEmailEnvironment(
+        this IResourceBuilder<DotnetProjectResource> webApi,
+        SupportSettings settings
+    )
+    {
+        if(!string.IsNullOrWhiteSpace(settings.Address))
+        {
+            webApi.WithEnvironment("Email__Support__Address", settings.Address);
+        }
+
+        return webApi;
+    }
 }
