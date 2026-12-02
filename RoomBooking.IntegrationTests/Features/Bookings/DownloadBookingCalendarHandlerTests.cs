@@ -4,14 +4,12 @@ using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
 {
@@ -52,7 +50,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         RoomEntity room = await thisApp.AddRoomAsync(isFree: paymentState == BookingPaymentState.NotRequired, cancellationToken, name: "Room, 1\nNorth wing");
         BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, room.Id);
 
@@ -93,7 +91,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         BookingEntity booking = await AddBookingAsync(users[0].User, BookingPaymentState.NotRequired, false, cancellationToken);
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
 
@@ -109,7 +107,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(Guid.NewGuid(), cancellationToken);
@@ -131,7 +129,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         BookingEntity booking = await AddBookingAsync(user, paymentState, cancelled, cancellationToken);
 
         //Act

@@ -6,7 +6,6 @@ using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
@@ -16,7 +15,6 @@ using RoomBooking.WebAPI.Features.Payment.Webhook;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
 {
@@ -26,7 +24,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     public async ValueTask BookingEmail_ShouldContainBookingDetails(bool paymentRequired, CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         RoomEntity room = await thisApp.AddRoomAsync(isFree: !paymentRequired, cancellationToken);
         (Guid roomId, string roomName) = (room.Id, room.Name);
 
@@ -82,7 +80,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     public async ValueTask BookingEmail_ShouldNotBeQueued_WhenPaymentFails(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
 
         BookingEntity booking = new Faker<BookingEntity>().Valid(roomId)

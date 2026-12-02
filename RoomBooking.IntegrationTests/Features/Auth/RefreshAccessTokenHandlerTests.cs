@@ -7,7 +7,6 @@ using RoomBooking.WebAPI.Features.Auth.Handlers.RefreshAccessToken;
 
 namespace RoomBooking.IntegrationTests.Features.Auth;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
 {
@@ -16,7 +15,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         RefreshTokenEntity oldRefreshToken = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await db.RefreshTokens.SingleAsync(cancellationToken);
@@ -44,7 +43,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         RefreshTokenEntity refreshToken = await thisApp.ExecuteDbContextAsync(async db =>
         {
             RefreshTokenEntity entity = await db.RefreshTokens.SingleAsync(cancellationToken);
@@ -66,7 +65,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         RefreshTokenEntity refreshToken = await thisApp.ExecuteDbContextAsync(async db =>
         {
             RefreshTokenEntity entity = await db.RefreshTokens.SingleAsync(cancellationToken);

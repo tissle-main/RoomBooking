@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -46,7 +45,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
 
         //Act
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2))
+        (UserEntity User, string Password)[] users = (await thisApp.AddUsersAsync(2, cancellationToken))
             .OrderBy(account => account.User.Email)
             .ToArray();
         Guid roomId = (await thisApp.AddRoomAsync(isFree: true, cancellationToken)).Id;

@@ -6,18 +6,15 @@ namespace RoomBooking.WebAPI.Features.Bookings.Dtos;
 
 public static class BookingEntityDbSeeder
 {
-    private static Faker Faker { get; } = new();
-
     extension(Faker<BookingEntity> thisFaker)
     {
+        /// <summary>Generates exactly <paramref name="count"/> bookings and saves them.</summary>
         public async ValueTask<List<BookingEntity>> SeedDatabaseAsync(
             AppDbContext dbContext,
             CancellationToken cancellationToken,
-            int min = 2,
-            int max = 5
+            int count = 1
         )
         {
-            int count = Faker.Random.Number(min, max);
             List<BookingEntity> bookings = [];
             for(int index = 0; index < count; index++)
             {

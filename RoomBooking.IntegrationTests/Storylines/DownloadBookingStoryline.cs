@@ -5,7 +5,6 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -15,7 +14,6 @@ using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
 namespace RoomBooking.IntegrationTests.BookingStoryline;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingStoryline(AppFixture thisApp)
 {
@@ -56,7 +54,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     private async ValueTask<StorylineAccounts> CreateAccountsAsync(CancellationToken cancellationToken)
     {
         //Arrange
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2))
+        (UserEntity User, string Password)[] users = (await thisApp.AddUsersAsync(2, cancellationToken))
             .OrderBy(account => account.User.Email)
             .ToArray();
 

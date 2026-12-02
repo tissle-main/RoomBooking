@@ -6,12 +6,10 @@ using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
 {
@@ -22,7 +20,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     private async ValueTask<(UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId)> CreateAuthenticatedRoomAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         return (users[0].User, users[1].User, roomId);
@@ -52,7 +50,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
             {
                 faker.Cancelled();
             }
-            List<BookingEntity> seeded = await faker.SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+            List<BookingEntity> seeded = await faker.SeedDatabaseAsync(db, cancellationToken);
             return seeded.Single();
         });
     }

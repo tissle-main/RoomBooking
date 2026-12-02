@@ -5,12 +5,10 @@ using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 {
@@ -35,7 +33,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(roomIsFree, cancellationToken)).Id;
         CreateBookingCommand command = new(CreateBookingFaker(roomId));
         DateTime beforeCreate = DateTime.UtcNow;
@@ -75,11 +73,11 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
-            return await CreateBookingFaker(roomId).WithUserId(user.Id).SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+            return await CreateBookingFaker(roomId).WithUserId(user.Id).SeedDatabaseAsync(db, cancellationToken);
         });
         BookingEntity booking = bookings.Single();
         var command = new CreateBookingCommand(CreateBookingFaker(booking.RoomId)) with
@@ -110,7 +108,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         BookingEntity existingBooking = CreateBookingFaker(roomId).WithUserId(user.Id)
             .WithPaymentState(existingPaymentState)
@@ -160,7 +158,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         CreateBookingCommand command = new(CreateBookingFaker(roomId).WithEmptyTitle());
 
@@ -176,7 +174,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         CreateBookingCommand command = new(CreateBookingFaker(roomId).WithTooLargeTitle());
 
@@ -192,7 +190,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = await AddPaidRoomAsync(cancellationToken);
         CreateBookingCommand command = new(CreateBookingFaker(roomId).WithBookingPeriod(BookingEndTime, BookingStartTime));
 

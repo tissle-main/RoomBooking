@@ -5,18 +5,15 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.IntegrationTests.Clients;
-using RoomBooking.IntegrationTests.Features.Auth;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 {
-    private static Faker Faker { get; } = new();
     private static DateTimeOffset BookingStart { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
     private static DateTimeOffset BookingEnd { get; } = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
     private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -26,14 +23,14 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldStartPayment_AndLeaveBookingPending(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
                 .WithPaymentState(BookingPaymentState.PendingPayment)
                 .WithPendingPaymentExpiresAt(ActivePaymentExpiresAt)
-                .SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
 
@@ -70,14 +67,14 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldAllowNewAttempt_AfterFailedAttempt(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
                 .WithPaymentState(BookingPaymentState.PendingPayment)
                 .WithPendingPaymentExpiresAt(ActivePaymentExpiresAt)
-                .SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
         using HttpResponseMessage firstMessage = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
@@ -103,14 +100,14 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenPaymentExpirationHasPassed(BookingPaymentState paymentState, CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStart, BookingEnd).WithUserId(user.Id)
                 .WithPaymentState(paymentState)
                 .WithPendingPaymentExpiresAt(ExpiredPaymentAt)
-                .SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
 
@@ -143,7 +140,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenBookingNotFound(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().Generate();
 
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
@@ -155,12 +152,12 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenBookingBelongsToAnotherUser(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(users[0].User.Id)
-                .WithPaymentState(BookingPaymentState.PendingPayment).SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .WithPaymentState(BookingPaymentState.PendingPayment).SeedDatabaseAsync(db, cancellationToken);
         });
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
@@ -176,12 +173,12 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenBookingCannotBePaid(BookingPaymentState paymentState, CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id)
-                .WithPaymentState(paymentState).SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .WithPaymentState(paymentState).SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
 
@@ -194,12 +191,12 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenBookingIsCancelled(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
         {
             return await new Faker<BookingEntity>().Valid(roomId).WithUserId(user.Id)
-                .WithPaymentState(BookingPaymentState.PendingPayment).Cancelled().SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
+                .WithPaymentState(BookingPaymentState.PendingPayment).Cancelled().SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
 
@@ -212,7 +209,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     public async ValueTask Handler_ShouldFail_WhenPriceIsNegative(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithNegativePrice().Generate();
 
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);

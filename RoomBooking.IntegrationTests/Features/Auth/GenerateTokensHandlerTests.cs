@@ -7,7 +7,6 @@ using RoomBooking.WebAPI.Features.Auth.Handlers.GenerateTokens;
 
 namespace RoomBooking.IntegrationTests.Features.Auth;
 
-[DependsOn<RegisterUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class GenerateTokensHandlerTests(AppFixture thisApp)
 {
@@ -16,7 +15,7 @@ public sealed class GenerateTokensHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndPickRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAsync(cancellationToken);
 
         //Act
         (HttpResponseMessage message, GenerateTokensResponse? response) = await thisApp.HttpClient.SendGenerateTokensAsync2(user, cancellationToken);

@@ -8,7 +8,6 @@ using RoomBooking.WebAPI.Features.Auth.Handlers.LoginUser;
 
 namespace RoomBooking.IntegrationTests.Features.Auth;
 
-[DependsOn<RegisterUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class LoginUserHandlerTests(AppFixture thisApp)
 {
@@ -17,7 +16,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, string password) = await thisApp.AddUsers2AndPickRandomAsync(cancellationToken);
+        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
         LoginUserCommand command = new(user.Email!, password);
 
         //Act
@@ -41,7 +40,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (_, string password) = await thisApp.AddUsers2AndPickRandomAsync(cancellationToken);
+        (_, string password) = await thisApp.AddUserAsync(cancellationToken);
         LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPassword(password).Generate();
 
         //Act
@@ -56,7 +55,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndPickRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAsync(cancellationToken);
         LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithEmail(user.Email!).Generate();
 
         //Act

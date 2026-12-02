@@ -35,7 +35,8 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = await thisApp.AddUsersAndPickRandomAsync(cancellationToken);
+        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
+        RegisterUserCommand command = new(user.Email!, password);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
