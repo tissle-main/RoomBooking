@@ -78,9 +78,13 @@ public sealed class EmailOutboxWorker(
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// 2, 4, 8, ... seconds, doubling with each failed attempt until <see cref="EmailOutboxWorkerConstants.MaximumRetryDelaySeconds"/>.
+    /// </summary>
     internal static TimeSpan GetRetryDelay(int attempts)
     {
-        double delaySeconds = Math.Pow(2, Math.Min(attempts, EmailOutboxWorkerConstants.MaximumRetryExponent));
+        //A double does not overflow: a huge power becomes infinity, and the limit still applies.
+        double delaySeconds = Math.Pow(2, attempts);
         return TimeSpan.FromSeconds(Math.Min(EmailOutboxWorkerConstants.MaximumRetryDelaySeconds, delaySeconds));
     }
 }

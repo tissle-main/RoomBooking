@@ -9,9 +9,10 @@ public sealed class EmailOutboxWorkerTests
     [Arguments(2, 4)]
     [Arguments(3, 8)]
     [Arguments(8, 256)]
-    [Arguments(9, 256)]
-    [Arguments(100, 256)]
-    public async ValueTask GetRetryDelay_ShouldDoubleWithEachAttempt_UpToTheLastExponent(int attempts, int expectedSeconds)
+    [Arguments(9, 300)]     //512 seconds is over the limit
+    [Arguments(100, 300)]
+    [Arguments(int.MaxValue, 300)]
+    public async ValueTask GetRetryDelay_ShouldDoubleWithEachAttempt_UpToFiveMinutes(int attempts, int expectedSeconds)
     {
         //Act
         TimeSpan delay = EmailOutboxWorker.GetRetryDelay(attempts);
