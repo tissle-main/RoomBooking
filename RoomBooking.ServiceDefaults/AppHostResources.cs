@@ -5,4 +5,5 @@ public static class AppHostResources
     public const string SqlServer = "roombooking-sqlserver";
     public const string AppDatabase = "appdb";
     public const string WebAPI = "roombooking-webapi";
+    public const string Mailpit = "roombooking-mailpit";
 }

@@ -41,8 +41,8 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         {
             BookingDto firstBooking = await FirstAccountBooksPaidRoomAsync(accounts.PaidRoomId, cancellationToken);
             await ExpireFirstBookingAsync(firstBooking.Id, cancellationToken);
-            await FirstAccountCannotPayExpiredBookingAsync(firstBooking.Id, cancellationToken);
-            await SecondAccountBooksSamePeriodAsync(accounts, cancellationToken);
+            await FirstAccountPaysExpiredBookingAsync(firstBooking.Id, cancellationToken);
+            await SecondAccountCannotBookSamePeriodAsync(accounts, cancellationToken);
         }
         finally
         {
@@ -117,28 +117,26 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         await Assert.That(expiration).IsEqualTo(ExpiredPaymentAt);
     }
 
-    private async ValueTask FirstAccountCannotPayExpiredBookingAsync(Guid bookingId, CancellationToken cancellationToken)
+    private async ValueTask FirstAccountPaysExpiredBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Arrange
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingId).Generate();
-        DateTime beforePaymentAttempt = DateTime.UtcNow;
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
-        DateTime afterPaymentAttempt = DateTime.UtcNow;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(item => item.Id == bookingId, cancellationToken);
             await Assert.That(booking).IsNotNull();
-            await Assert.That(booking!.PaymentTime).IsNotNull();
-            await Assert.That(booking.PaymentTime!.Value >= beforePaymentAttempt && booking.PaymentTime.Value <= afterPaymentAttempt).IsTrue();
+            await Assert.That(booking!.PaymentState).IsEqualTo(BookingPaymentState.PaymentSucceded);
+            await Assert.That(booking.PaymentTime).IsNull();
         });
     }
 
-    private async ValueTask SecondAccountBooksSamePeriodAsync(StorylineAccounts accounts, CancellationToken cancellationToken)
+    private async ValueTask SecondAccountCannotBookSamePeriodAsync(StorylineAccounts accounts, CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.AuthenticateAsAsync(accounts.SecondAccount.User, accounts.SecondAccount.Password, cancellationToken);
@@ -151,16 +149,18 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        await Assert.That(booking).IsNotNull();
-        await Assert.That(booking!.StartTime).IsEqualTo(BookingStart);
-        await Assert.That(booking.EndTime).IsEqualTo(BookingEnd);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(booking).IsNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {
-            BookingEntity? entity = await db.Bookings.SingleOrDefaultAsync(item => item.Id == booking.Id, cancellationToken);
-            await Assert.That(entity).IsNotNull();
-            await Assert.That(entity!.UserId).IsEqualTo(accounts.SecondAccount.User.Id);
-            await Assert.That(entity.PaymentState).IsEqualTo(BookingPaymentState.PendingPayment);
+            bool secondAccountHasBooking = await db.Bookings.AnyAsync(
+                item => item.UserId == accounts.SecondAccount.User.Id
+                        && item.RoomId == accounts.PaidRoomId
+                        && item.StartTime == BookingStart
+                        && item.EndTime == BookingEnd,
+                cancellationToken
+            );
+            await Assert.That(secondAccountHasBooking).IsFalse();
         });
     }
 

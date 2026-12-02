@@ -10,6 +10,8 @@ public static class BookingErrors
     public const string BookingCannotBePaidErrorCode = "Booking.CannotBePaid";
     public const string BookingCannotBeCancelledErrorCode = "Booking.CannotBeCancelled";
     public const string BookingCannotBeDownloadedErrorCode = "Booking.CannotBeDownloaded";
+    public const string BookingUserEmailMissingErrorCode = "Booking.UserEmailMissing";
+    public const string BookingRoomMissingErrorCode = "Booking.RoomMissing";
 
     public static Error BookingNotFound(Guid bookingId)
     {
@@ -34,5 +36,13 @@ public static class BookingErrors
     public static Error BookingCannotBeDownloaded(Guid bookingId)
     {
         return Error.Failure(BookingCannotBeDownloadedErrorCode, $"Booking '{bookingId}' is cancelled or is not paid.");
+    }
+    public static Error BookingUserEmailMissing(Guid userId)
+    {
+        return Error.Failure(BookingUserEmailMissingErrorCode, $"User '{userId}' does not have an email address.");
+    }
+    public static Error BookingRoomMissing(Guid roomId, Guid bookingId)
+    {
+        return Error.Failure(BookingRoomMissingErrorCode, $"Room '{roomId}' was not found for booking '{bookingId}'.");
     }
 }

@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201160000_AddBookingPaymentTime";
+    public override string LastMigrationId => "20261201160000_AddEmailOutbox";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -145,10 +145,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PaymentState")
                     .HasColumnType("int");
 
-                b.Property<DateTime>("PendingPaymentExpireAt")
+                b.Property<DateTime?>("PaymentTime")
                     .HasColumnType("datetime2");
 
-                b.Property<DateTime?>("PaymentTime")
+                b.Property<DateTime>("PendingPaymentExpireAt")
                     .HasColumnType("datetime2");
 
                 b.Property<Guid>("RoomId")
@@ -172,6 +172,49 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("Bookings");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.EmailOutbox.EmailOutboxEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("int");
+
+                b.Property<string>("Body")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("LastError")
+                    .HasMaxLength(4000)
+                    .HasColumnType("nvarchar(4000)");
+
+                b.Property<DateTime>("NextAttemptAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Recipient")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnType("nvarchar(320)");
+
+                b.Property<DateTime?>("SentAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(998)
+                    .HasColumnType("nvarchar(998)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SentAt", "NextAttemptAt");
+
+                b.ToTable("EmailOutbox");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.RefreshTokens.RefreshTokenEntity", b =>

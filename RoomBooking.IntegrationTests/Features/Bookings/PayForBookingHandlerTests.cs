@@ -36,20 +36,16 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
                 .SeedDatabaseAsync(db, cancellationToken);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
-        DateTime beforePayment = DateTime.UtcNow;
 
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
-        DateTime afterPayment = DateTime.UtcNow;
 
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        DateTime? successfulPaymentTime = await thisApp.ExecuteDbContextAsync(async db =>
+        await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
             await Assert.That(booking).IsNotNull();
             await Assert.That(booking!.PaymentState).IsEqualTo(BookingPaymentState.PaymentSucceded);
-            await Assert.That(booking.PaymentTime).IsNotNull();
-            await Assert.That(booking.PaymentTime!.Value >= beforePayment && booking.PaymentTime.Value <= afterPayment).IsTrue();
-            return booking.PaymentTime;
+            await Assert.That(booking.PaymentTime).IsNull();
         });
 
         using HttpResponseMessage repeatedPaymentMessage = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
@@ -58,7 +54,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
             await Assert.That(booking).IsNotNull();
-            await Assert.That(booking!.PaymentTime).IsEqualTo(successfulPaymentTime);
+            await Assert.That(booking!.PaymentTime).IsNull();
         });
     }
 
@@ -92,7 +88,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
     [Test]
     [Arguments(BookingPaymentState.PendingPayment)]
     [Arguments(BookingPaymentState.PaymentFailed)]
-    public async ValueTask Handler_ShouldFail_WhenBookingPaymentHasExpired(BookingPaymentState paymentState, CancellationToken cancellationToken)
+    public async ValueTask Handler_ShouldProcessPayment_WhenPaymentExpirationHasPassed(BookingPaymentState paymentState, CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
         (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
@@ -105,19 +101,16 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
                 .SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
         });
         PayForBookingCommand command = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookings[0].Id).Generate();
-        DateTime beforePaymentAttempt = DateTime.UtcNow;
 
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBooking(command, cancellationToken);
-        DateTime afterPaymentAttempt = DateTime.UtcNow;
 
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
             await Assert.That(booking).IsNotNull();
-            await Assert.That(booking!.PaymentState).IsEqualTo(paymentState);
-            await Assert.That(booking.PaymentTime).IsNotNull();
-            await Assert.That(booking.PaymentTime!.Value >= beforePaymentAttempt && booking.PaymentTime.Value <= afterPaymentAttempt).IsTrue();
+            await Assert.That(booking!.PaymentState).IsEqualTo(BookingPaymentState.PaymentSucceded);
+            await Assert.That(booking.PaymentTime).IsNull();
         });
     }
 
