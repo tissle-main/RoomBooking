@@ -1,0 +1,10 @@
+namespace RoomBooking.Data.Entities.Payments;
+
+public static class PaymentEntityConstraints
+{
+    public const int ProviderPaymentIdMaxLength = 100;
+    public const int ProviderEventIdMaxLength = 100;
+    public const int CurrencyMaxLength = 3;
+    public const int EventTypeMaxLength = 50;
+    public const int FailureReasonMaxLength = 1000;
+}

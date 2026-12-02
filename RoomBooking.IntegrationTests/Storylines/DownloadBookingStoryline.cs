@@ -213,12 +213,11 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         PayForBookingCommand payCommand = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingId).Generate();
 
         //Act
-        using HttpResponseMessage payMessage = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
+        await thisApp.PayAndSucceedAsync(payCommand, cancellationToken);
         using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(bookingId, cancellationToken);
         string calendar = await downloadMessage.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
-        await Assert.That(payMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(calendar.Contains($"UID:{bookingId:D}")).IsTrue();
     }

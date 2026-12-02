@@ -3,23 +3,23 @@ using Mediator;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data;
 using RoomBooking.Data.Entities.Bookings;
-using RoomBooking.Data.Entities.Rooms;
+using RoomBooking.Data.Entities.Payments;
 using RoomBooking.WebAPI.Behaviors.Authorized;
-using RoomBooking.WebAPI.Features.Bookings;
-using RoomBooking.WebAPI.Features.Payment.Pay;
-using RoomBooking.WebAPI.Features.Email.Services;
+using RoomBooking.WebAPI.Features.Payment;
+using RoomBooking.WebAPI.Features.Payment.Services;
 
 namespace RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
-public sealed class PayForBookingHandler(AppDbContext thisDbContext, IMediator thisMediator, IBookingEmailFactory emailFactory) : ICommandHandler<PayForBookingCommand, ErrorOr<Unit>>
+public sealed class PayForBookingHandler(
+    AppDbContext thisDbContext,
+    IPaymentService thisPaymentService,
+    TimeProvider thisTimeProvider
+) : ICommandHandler<PayForBookingCommand, ErrorOr<PayForBookingResponse>>
 {
-    #region ICommandHandler<PayForBookingCommand, ErrorOr<Unit>>
-    public async ValueTask<ErrorOr<Unit>> Handle(PayForBookingCommand command, CancellationToken cancellationToken)
+    #region ICommandHandler<PayForBookingCommand, ErrorOr<PayForBookingResponse>>
+    public async ValueTask<ErrorOr<PayForBookingResponse>> Handle(PayForBookingCommand command, CancellationToken cancellationToken)
     {
-        BookingEntity? booking = await thisDbContext.Bookings
-            .Include(item => item.Room)
-            .Include(item => item.User)
-            .FirstOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
+        BookingEntity? booking = await thisDbContext.Bookings.FirstOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
         if(booking is null)
         {
             return BookingErrors.BookingNotFound(command.BookingId);
@@ -28,29 +28,50 @@ public sealed class PayForBookingHandler(AppDbContext thisDbContext, IMediator t
         {
             return BookingErrors.BookingAccessDenied(command.BookingId);
         }
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
+        //An expired hold no longer reserves the period, so paying for it could double-book the room.
         if(booking.Cancelled
-           || booking.PaymentState is not (BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed))
+           || booking.PaymentState is not (BookingPaymentState.PendingPayment or BookingPaymentState.PaymentFailed)
+           || booking.PendingPaymentExpireAt <= now)
         {
             return BookingErrors.BookingCannotBePaid(command.BookingId);
         }
+        bool hasPendingAttempt = await thisDbContext.PaymentAttempts.AnyAsync(
+            a => a.BookingId == booking.Id && a.Status == PaymentAttemptStatus.Pending,
+            cancellationToken
+        );
+        if(hasPendingAttempt)
+        {
+            return PaymentErrors.PaymentInProgress(booking.Id);
+        }
 
-        if(booking.User?.Email is not string recipient)
+        //The attempt is saved before calling the provider so that every provider payment can be traced back to a booking.
+        PaymentAttemptEntity attempt = new()
         {
-            return BookingErrors.BookingUserEmailMissing(booking.UserId);
-        }
-        if(booking.Room is not RoomEntity room)
-        {
-            return BookingErrors.BookingRoomMissing(booking.RoomId, booking.Id);
-        }
-
-        ErrorOr<Unit> paymentResult = await thisMediator.Send(new PayCommand(command.Price, command.Currency), cancellationToken);
-        booking.PaymentState = paymentResult.IsError ? BookingPaymentState.PaymentFailed : BookingPaymentState.PaymentSucceded;
-        if(!paymentResult.IsError)
-        {
-            await thisDbContext.EmailOutbox.AddAsync(emailFactory.Create(booking, room, recipient), cancellationToken);
-        }
+            BookingId = booking.Id,
+            Amount = command.Price,
+            Currency = command.Currency,
+            Status = PaymentAttemptStatus.Pending,
+            CreatedAt = now
+        };
+        await thisDbContext.PaymentAttempts.AddAsync(attempt, cancellationToken);
+        booking.PaymentState = BookingPaymentState.PendingPayment;
         await thisDbContext.SaveChangesAsync(cancellationToken);
-        return paymentResult;
+
+        ErrorOr<PaymentInitiation> initiation = await thisPaymentService.CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency, cancellationToken);
+        if(initiation.IsError)
+        {
+            attempt.Status = PaymentAttemptStatus.Failed;
+            attempt.CompletedAt = thisTimeProvider.GetUtcNow().UtcDateTime;
+            attempt.FailureReason = initiation.FirstError.Description;
+            booking.PaymentState = BookingPaymentState.PaymentFailed;
+            await thisDbContext.SaveChangesAsync(CancellationToken.None);
+            return initiation.Errors;
+        }
+
+        attempt.ProviderPaymentId = initiation.Value.ProviderPaymentId;
+        await thisDbContext.SaveChangesAsync(CancellationToken.None);
+        return new PayForBookingResponse(attempt.Id, attempt.ProviderPaymentId, attempt.Status);
     }
     #endregion
 }

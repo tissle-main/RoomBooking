@@ -17,7 +17,8 @@ namespace RoomBooking.WebAPI.Features.Bookings.CreateBooking;
         nameof(BookingEntity.UserId),
         nameof(BookingEntity.PaymentState),
         nameof(BookingEntity.PendingPaymentExpireAt),
-        nameof(BookingEntity.PaymentTime)
+        nameof(BookingEntity.PaymentTime),
+        nameof(BookingEntity.PaymentAttempts)
     ],
     GenerateToSource = true
 )]

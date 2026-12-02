@@ -15,7 +15,8 @@ namespace RoomBooking.WebAPI.Features.Bookings.Dtos;
         nameof(BookingEntity.RoomId),
         nameof(BookingEntity.UserId),
         nameof(BookingEntity.Room),
-        nameof(BookingEntity.User)
+        nameof(BookingEntity.User),
+        nameof(BookingEntity.PaymentAttempts)
     ]
 )]
 public sealed partial class BookingPeriodDto : IBookingDto;

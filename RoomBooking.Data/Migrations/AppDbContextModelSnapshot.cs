@@ -217,6 +217,85 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("EmailOutbox");
             });
 
+        modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<decimal>("Amount")
+                    .HasPrecision(18, 2)
+                    .HasColumnType("decimal(18,2)");
+
+                b.Property<Guid>("BookingId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("CompletedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(3)
+                    .HasColumnType("nvarchar(3)");
+
+                b.Property<string>("FailureReason")
+                    .HasMaxLength(1000)
+                    .HasColumnType("nvarchar(1000)");
+
+                b.Property<string>("ProviderPaymentId")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<byte[]>("RowVersion")
+                    .IsConcurrencyToken()
+                    .IsRequired()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("rowversion");
+
+                b.Property<int>("Status")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BookingId");
+
+                b.HasIndex("ProviderPaymentId")
+                    .IsUnique()
+                    .HasFilter("[ProviderPaymentId] IS NOT NULL");
+
+                b.ToTable("PaymentAttempts");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentWebhookEventEntity", b =>
+            {
+                b.Property<string>("ProviderEventId")
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.Property<int>("Outcome")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("PaymentAttemptId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime>("ReceivedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnType("nvarchar(50)");
+
+                b.HasKey("ProviderEventId");
+
+                b.HasIndex("PaymentAttemptId");
+
+                b.ToTable("PaymentWebhookEvents");
+            });
+
         modelBuilder.Entity("RoomBooking.Data.Entities.RefreshTokens.RefreshTokenEntity", b =>
             {
                 b.Property<Guid>("Id")
@@ -424,6 +503,28 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", b =>
+            {
+                b.HasOne("RoomBooking.Data.Entities.Bookings.BookingEntity", "Booking")
+                    .WithMany("PaymentAttempts")
+                    .HasForeignKey("BookingId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Booking");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentWebhookEventEntity", b =>
+            {
+                b.HasOne("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", "PaymentAttempt")
+                    .WithMany("WebhookEvents")
+                    .HasForeignKey("PaymentAttemptId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("PaymentAttempt");
+            });
+
         modelBuilder.Entity("RoomBooking.Data.Entities.RefreshTokens.RefreshTokenEntity", b =>
             {
                 b.HasOne("RoomBooking.Data.Entities.Users.UserEntity", "User")
@@ -433,6 +534,16 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Bookings.BookingEntity", b =>
+            {
+                b.Navigation("PaymentAttempts");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", b =>
+            {
+                b.Navigation("WebhookEvents");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEntity", b =>

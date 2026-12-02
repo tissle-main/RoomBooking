@@ -12,6 +12,7 @@ using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 using RoomBooking.WebAPI.Features.Email;
+using RoomBooking.WebAPI.Features.Payment.Webhook;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
@@ -56,7 +57,15 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
 
             PayForBookingCommand payCommand = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingDto!.Id).Generate();
             using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
-            await Assert.That(paymentResponse.IsSuccessStatusCode).IsTrue();
+            await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
+            PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
+
+            int outboxCountBeforeWebhook = await thisApp.ExecuteDbContextAsync(async db =>
+                await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
+            await Assert.That(outboxCountBeforeWebhook).IsEqualTo(0);
+
+            SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", payment.ProviderPaymentId, cancellationToken);
+            await Assert.That(delivery.WebhookStatusCode).IsEqualTo(200);
         }
         else
         {
@@ -104,10 +113,14 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
             await Assert.That(bookingDto).IsNotNull();
         }
 
-        PayForBookingCommand payCommand = new(bookingDto!.Id, 50m, "XXX");
+        PayForBookingCommand payCommand = new(bookingDto!.Id, 50m, "UAH");
         using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
+        await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
+        PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
 
-        await Assert.That(paymentResponse.IsSuccessStatusCode).IsFalse();
+        SimulatorDelivery delivery = await thisApp.SimulateAsync("fail", payment.ProviderPaymentId, cancellationToken);
+
+        await Assert.That(delivery.WebhookStatusCode).IsEqualTo(200);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             int outboxCount = await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken);

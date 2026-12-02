@@ -1,5 +1,6 @@
 ﻿using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
+using RoomBooking.Data.Entities.Payments;
 
 namespace RoomBooking.Data.Entities.Bookings;
 
@@ -20,4 +21,5 @@ public sealed class BookingEntity
     //Navigation properties
     public RoomEntity? Room { get; set; }
     public UserEntity? User { get; set; }
+    public List<PaymentAttemptEntity> PaymentAttempts { get; set; } = [];
 }

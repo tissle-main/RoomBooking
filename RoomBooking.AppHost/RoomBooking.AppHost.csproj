@@ -14,10 +14,12 @@
     <PackageReference Include="Arshid.Aspire.ApiDocs.Extensions" Version="17.0.0.1" />
     <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.MailPit" Version="17.0.0" />
+    <PackageReference Include="CommunityToolkit.Aspire.Hosting.SqlServer.Extensions" Version="17.0.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RoomBooking.WebAPI\RoomBooking.WebAPI.csproj" />
+    <ProjectReference Include="..\RoomBooking.PaymentSimulator\RoomBooking.PaymentSimulator.csproj" />
   </ItemGroup>
 
 </Project>

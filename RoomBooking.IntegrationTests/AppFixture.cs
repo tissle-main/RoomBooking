@@ -5,6 +5,8 @@ using RoomBooking.Data;
 using Microsoft.Data.SqlClient;
 using RoomBooking.ServiceDefaults;
 using Microsoft.EntityFrameworkCore;
+using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace RoomBooking.IntegrationTests;
 
@@ -17,6 +19,55 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     private Uri? WebBaseAddress { get; set; }
     public HttpClient HttpClient { get; private set; } = null!; //Init after InitializedAsync
     public HttpClient MailpitHttpClient { get; private set; } = null!; //Init after InitializedAsync
+    public HttpClient PaymentSimulatorHttpClient { get; private set; } = null!; //Init after InitializedAsync
+
+    /// <summary>
+    /// Restarts the Web API process and waits until it answers HTTP requests again. The database is kept.
+    /// </summary>
+    public async ValueTask RestartWebApiAsync(CancellationToken cancellationToken)
+    {
+        ResourceCommandService commands = base.App.Services.GetRequiredService<ResourceCommandService>();
+        ExecuteCommandResult result = await commands.ExecuteCommandAsync(AppHostResources.WebAPI, KnownResourceCommands.RestartCommand, cancellationToken);
+        if(!result.Success)
+        {
+            throw new InvalidOperationException($"Restarting '{AppHostResources.WebAPI}' failed: {result.Message}");
+        }
+        await base.App.ResourceNotifications.WaitForResourceAsync(AppHostResources.WebAPI, KnownResourceStates.Running, cancellationToken);
+        await WaitForWebApiAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Aspire reports the Web API as running before it has migrated and seeded the database.
+    /// The API listens only after that, so the first HTTP answer means it is ready.
+    /// </summary>
+    private async ValueTask WaitForWebApiAsync(CancellationToken cancellationToken)
+    {
+        using HttpClient probe = new() { BaseAddress = WebBaseAddress };
+        DateTime timeoutAt = DateTime.UtcNow.AddMinutes(2);
+        string lastResult = "no response";
+        while(true)
+        {
+            try
+            {
+                //An unsigned webhook call is anonymous; any answer that does not come from the proxy means the API is up.
+                using HttpResponseMessage response = await probe.PostAsync("/api/payments/webhook", new StringContent(""), cancellationToken);
+                lastResult = $"{(int)response.StatusCode} {response.StatusCode}";
+                if((int)response.StatusCode is not (502 or 503 or 504))
+                {
+                    return;
+                }
+            }
+            catch(HttpRequestException exception)
+            {
+                lastResult = exception.Message;
+            }
+            if(DateTime.UtcNow >= timeoutAt)
+            {
+                throw new TimeoutException($"'{AppHostResources.WebAPI}' did not respond. Last result: {lastResult}");
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+        }
+    }
 
     public async ValueTask ExecuteDbContextAsync(Func<AppDbContext, ValueTask> func)
     {
@@ -55,6 +106,12 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         };
     }
 
+    /// <summary>The database console is only for manual work; tests should not wait for its container.</summary>
+    protected override IEnumerable<string> ResourcesToRemove()
+    {
+        return [AppHostResources.DbGate];
+    }
+
     public override async Task InitializeAsync()
     {
         Environment.SetEnvironmentVariable("DOTNET_LAUNCH_PROFILE", Environments2.Testing);
@@ -66,6 +123,8 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
             BaseAddress = WebBaseAddress
         };
         MailpitHttpClient = base.CreateHttpClient(AppHostResources.Mailpit);
+        PaymentSimulatorHttpClient = base.CreateHttpClient(AppHostResources.PaymentSimulator);
+        await WaitForWebApiAsync(base.RunCancellationToken);
 
         ConnectionString = await base.GetConnectionStringAsync(AppHostResources.AppDatabase) ?? throw new NullReferenceException("ConnectionString is null");
         DbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;
@@ -89,6 +148,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     {
         await ResetAsync(base.RunCancellationToken);
         MailpitHttpClient.Dispose();
+        PaymentSimulatorHttpClient.Dispose();
         await base.DisposeAsync();
     }
     #endregion
