@@ -130,4 +130,6 @@ dotnet run --project .\RoomBooking.UnitTests\RoomBooking.UnitTests.csproj
 dotnet run --project .\RoomBooking.IntegrationTests\RoomBooking.IntegrationTests.csproj
 ```
 
-The integration tests start the Aspire AppHost and require Docker or Podman to be running.
+The integration tests start the Aspire AppHost with the `Testing` launch profile and require Docker or Podman to be running. They clear the database and Mailpit before every test, so `appsettings.Testing.json` keeps them away from local data: they use their own database (`appdb_tests`) in the shared SQL Server container, and their own Mailpit container on ports `8026` (web UI) and `1026` (SMTP), which is removed when the run ends.
+
+Test data comes from the `RoomBooking.Testing` project: fixed valid values (`TestUsers`, `TestCommands`, `TestBookings`) and `HttpClient` helpers for each endpoint. A test changes only the value it checks, for example `TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits)`.

@@ -90,6 +90,10 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         await using SqlConnection connection = new(ConnectionString);
         await connection.OpenAsync(cancellationToken);
         await Respawner.ResetAsync(connection);
+
+        //Tests run their own Mailpit (see appsettings.Testing.json), so deleting every message is safe.
+        using HttpResponseMessage response = await MailpitHttpClient.DeleteAsync("/api/v1/messages", cancellationToken);
+        response.EnsureSuccessStatusCode();
     }
     #endregion
 
@@ -115,6 +119,8 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     public override async Task InitializeAsync()
     {
         Environment.SetEnvironmentVariable("DOTNET_LAUNCH_PROFILE", Environments2.Testing);
+        //The launch profile alone does not change the AppHost's environment, so appsettings.Testing.json would not load.
+        Environment.SetEnvironmentVariable("DOTNET_ENVIRONMENT", Environments2.Testing);
         await base.InitializeAsync();
 
         WebBaseAddress = base.CreateHttpClient(AppHostResources.WebAPI).BaseAddress;

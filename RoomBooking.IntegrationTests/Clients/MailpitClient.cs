@@ -5,8 +5,7 @@ using RoomBooking.Data.Entities.EmailOutbox;
 namespace RoomBooking.IntegrationTests.Clients;
 
 /// <summary>
-/// Reads messages captured by Mailpit. The Mailpit container is persistent and is not cleared between tests,
-/// so callers narrow the search with a value unique to their test, such as a booking id.
+/// Reads messages captured by the tests' own Mailpit, which <see cref="AppFixture.ResetAsync"/> clears before each test.
 /// </summary>
 public static class MailpitClient
 {
