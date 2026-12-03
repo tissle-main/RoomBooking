@@ -1,5 +1,6 @@
 using ErrorOr;
 using Mediator;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data;
 using RoomBooking.Data.Entities.Bookings;
@@ -16,6 +17,9 @@ public sealed class PayForBookingHandler(
     TimeProvider thisTimeProvider
 ) : ICommandHandler<PayForBookingCommand, ErrorOr<PayForBookingResponse>>
 {
+    private const int SqlUniqueConstraintViolation = 2627;
+    private const int SqlUniqueIndexViolation = 2601;
+
     #region ICommandHandler<PayForBookingCommand, ErrorOr<PayForBookingResponse>>
     public async ValueTask<ErrorOr<PayForBookingResponse>> Handle(PayForBookingCommand command, CancellationToken cancellationToken)
     {
@@ -36,42 +40,106 @@ public sealed class PayForBookingHandler(
         {
             return BookingErrors.BookingCannotBePaid(command.BookingId);
         }
-        bool hasPendingAttempt = await thisDbContext.PaymentAttempts.AnyAsync(
-            a => a.BookingId == booking.Id && a.Status == PaymentAttemptStatus.Pending,
-            cancellationToken
-        );
-        if(hasPendingAttempt)
+        //A failed payment releases the period, so another booking may have taken it before this retry.
+        bool isSlotTaken = await thisDbContext.Bookings.AsNoTracking().OccupyingPeriodOf(booking, now).AnyAsync(cancellationToken);
+        if(isSlotTaken)
+        {
+            return BookingErrors.BookingSlotTaken(command.BookingId);
+        }
+        PaymentAttemptEntity? attempt = await FindPendingAttemptAsync(booking.Id, cancellationToken);
+        if(attempt is null)
+        {
+            //The attempt is saved before calling the provider so that every provider payment can be traced back to a booking.
+            attempt = new PaymentAttemptEntity
+            {
+                BookingId = booking.Id,
+                Amount = command.Price,
+                Currency = command.Currency,
+                Status = PaymentAttemptStatus.Pending,
+                CreatedAt = now
+            };
+            await thisDbContext.PaymentAttempts.AddAsync(attempt, cancellationToken);
+            booking.PaymentState = BookingPaymentState.PendingPayment;
+            try
+            {
+                await thisDbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch(DbUpdateException exception) when(exception.InnerException is SqlException { Number: SqlUniqueConstraintViolation or SqlUniqueIndexViolation })
+            {
+                //A parallel request (a double click) saved its attempt first; continue with that one instead of starting a second payment.
+                thisDbContext.ChangeTracker.Clear();
+                booking = await thisDbContext.Bookings.FirstAsync(b => b.Id == command.BookingId, cancellationToken);
+                attempt = await FindPendingAttemptAsync(booking.Id, cancellationToken);
+                if(attempt is null)
+                {
+                    //The parallel attempt has already been rejected by the provider.
+                    return PaymentErrors.PaymentInProgress(booking.Id);
+                }
+            }
+        }
+        if(attempt.ProviderPaymentId is not null)
         {
             return PaymentErrors.PaymentInProgress(booking.Id);
         }
 
-        //The attempt is saved before calling the provider so that every provider payment can be traced back to a booking.
-        PaymentAttemptEntity attempt = new()
-        {
-            BookingId = booking.Id,
-            Amount = command.Price,
-            Currency = command.Currency,
-            Status = PaymentAttemptStatus.Pending,
-            CreatedAt = now
-        };
-        await thisDbContext.PaymentAttempts.AddAsync(attempt, cancellationToken);
-        booking.PaymentState = BookingPaymentState.PendingPayment;
-        await thisDbContext.SaveChangesAsync(cancellationToken);
+        //Either a new attempt, or one whose provider call timed out or was interrupted: the provider may already have it,
+        //so it is (re)sent with the attempt id as the idempotency key, and the provider answers with the same payment.
+        return await InitiatePaymentAsync(booking, attempt, cancellationToken);
+    }
+    #endregion
 
+    private async ValueTask<ErrorOr<PayForBookingResponse>> InitiatePaymentAsync(
+        BookingEntity booking,
+        PaymentAttemptEntity attempt,
+        CancellationToken cancellationToken
+    )
+    {
         ErrorOr<PaymentInitiation> initiation = await thisPaymentService.CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency, cancellationToken);
+        if(initiation.IsError && initiation.FirstError.Code == PaymentErrors.PaymentProviderTimeoutErrorCode)
+        {
+            //The outcome is unknown, so the attempt stays pending and the next pay request resumes it.
+            return initiation.Errors;
+        }
+
         if(initiation.IsError)
         {
             attempt.Status = PaymentAttemptStatus.Failed;
             attempt.CompletedAt = thisTimeProvider.GetUtcNow().UtcDateTime;
             attempt.FailureReason = initiation.FirstError.Description;
             booking.PaymentState = BookingPaymentState.PaymentFailed;
-            await thisDbContext.SaveChangesAsync(CancellationToken.None);
-            return initiation.Errors;
+        }
+        else
+        {
+            attempt.ProviderPaymentId = initiation.Value.ProviderPaymentId;
         }
 
-        attempt.ProviderPaymentId = initiation.Value.ProviderPaymentId;
-        await thisDbContext.SaveChangesAsync(CancellationToken.None);
-        return new PayForBookingResponse(attempt.Id, attempt.ProviderPaymentId, attempt.Status);
+        try
+        {
+            await thisDbContext.SaveChangesAsync(CancellationToken.None);
+        }
+        catch(DbUpdateConcurrencyException)
+        {
+            //A parallel request resumed the same attempt and saved its result first.
+            thisDbContext.ChangeTracker.Clear();
+            PaymentAttemptEntity? saved = await thisDbContext.PaymentAttempts.AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == attempt.Id, CancellationToken.None);
+            if(saved?.ProviderPaymentId is not null && !initiation.IsError && saved.ProviderPaymentId == initiation.Value.ProviderPaymentId)
+            {
+                return new PayForBookingResponse(saved.Id, saved.ProviderPaymentId, saved.Status);
+            }
+            return initiation.IsError ? initiation.Errors : PaymentErrors.PaymentInProgress(booking.Id);
+        }
+
+        return initiation.IsError
+            ? initiation.Errors
+            : new PayForBookingResponse(attempt.Id, attempt.ProviderPaymentId!, attempt.Status);
     }
-    #endregion
+
+    private async ValueTask<PaymentAttemptEntity?> FindPendingAttemptAsync(Guid bookingId, CancellationToken cancellationToken)
+    {
+        return await thisDbContext.PaymentAttempts.FirstOrDefaultAsync(
+            a => a.BookingId == bookingId && a.Status == PaymentAttemptStatus.Pending,
+            cancellationToken
+        );
+    }
 }

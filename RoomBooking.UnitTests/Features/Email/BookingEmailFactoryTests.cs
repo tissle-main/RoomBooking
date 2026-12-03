@@ -41,6 +41,39 @@ public sealed class BookingEmailFactoryTests
     }
 
     [Test]
+    [Arguments("Planning\r\nmeeting")]
+    [Arguments("Planning\nmeeting")]
+    [Arguments("Planning\rmeeting")]
+    public async ValueTask Create_ShouldReplaceLineBreaksInSubjectWithSpaces(string title)
+    {
+        //Arrange
+        BookingEmailFactory factory = new(TestClock.Create());
+        BookingEntity booking = CreateBooking(TestBookings.DefaultStart, TestBookings.DefaultEnd);
+        booking.Title = title;
+
+        //Act
+        EmailOutboxEntity email = factory.Create(booking, new RoomEntity { Name = "Room 1" }, Recipient);
+
+        //Assert
+        await Assert.That(email.Subject).IsEqualTo("Booking confirmed - Planning meeting");
+    }
+
+    [Test]
+    public async ValueTask Create_ShouldReplaceEachLineBreakWithOneSpace()
+    {
+        //Arrange
+        BookingEmailFactory factory = new(TestClock.Create());
+        BookingEntity booking = CreateBooking(TestBookings.DefaultStart, TestBookings.DefaultEnd);
+        booking.Title = "A\r\n\r\nB\n";
+
+        //Act
+        EmailOutboxEntity email = factory.Create(booking, new RoomEntity { Name = "Room 1" }, Recipient);
+
+        //Assert
+        await Assert.That(email.Subject).IsEqualTo("Booking confirmed - A  B ");
+    }
+
+    [Test]
     public async ValueTask Create_ShouldWriteBookingPeriodInUtc_WhenBookingHasAnotherOffset()
     {
         //Arrange

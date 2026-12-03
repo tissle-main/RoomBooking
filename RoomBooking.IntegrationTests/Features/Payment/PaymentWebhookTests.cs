@@ -265,6 +265,38 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
         await Assert.That(body).Contains($"Confirmation received at (UTC): {expectedReceivedAt}");
     }
 
+    /// <summary>The first payment failed, another user took the period, and then a retried payment of the first booking succeeded.</summary>
+    [Test]
+    public async ValueTask SuccessAfterPeriodWasTaken_ShouldNotConfirmBookingAndNotifySupport(CancellationToken cancellationToken)
+    {
+        //Arrange
+        StartedPayment started = await StartPaymentAsync(cancellationToken);
+        BookingEntity booking = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.Bookings.AsNoTracking().SingleAsync(b => b.Id == started.BookingId, cancellationToken)
+        );
+        (UserEntity otherUser, _) = await thisApp.AddUserAsync(cancellationToken);
+        await thisApp.AddBookingAsync(
+            TestBookings.Create(booking.RoomId, otherUser.Id, booking.StartTime, booking.EndTime, BookingPaymentState.PaymentSucceded),
+            cancellationToken
+        );
+
+        //Act
+        SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
+
+        //Assert
+        await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
+        await Assert.That(delivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Applied);
+        PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
+        await Assert.That(state.BookingState).IsEqualTo(BookingPaymentState.PendingPayment);
+        await Assert.That(state.PaymentTime).IsNull();
+        await Assert.That(state.AttemptStatuses).IsEquivalentTo([PaymentAttemptStatus.Succeeded]);
+        await Assert.That(state.OutboxCount).IsEqualTo(0);
+        await Assert.That(state.SupportOutboxCount).IsEqualTo(1);
+        JsonElement message = await thisApp.WaitForEmailAsync(SupportAddress, SupportEmailFactory.SlotTakenPaymentSubject, cancellationToken, started.BookingId.ToString());
+        string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
+        await Assert.That(body).Contains($"Provider payment ID: {started.Payment.ProviderPaymentId}");
+    }
+
     [Test]
     public async ValueTask LateSuccess_Repeated_ShouldLeaveOneSupportEmailInMailpit(CancellationToken cancellationToken)
     {

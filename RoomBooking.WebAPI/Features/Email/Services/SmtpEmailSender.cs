@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text;
 using ErrorOr;
 using Microsoft.Extensions.Options;
 using RoomBooking.Data.Entities.EmailOutbox;
@@ -23,7 +24,12 @@ public sealed class SmtpEmailSender(IOptions<SmtpOptions> options) : IEmailSende
 
         try
         {
-            using MailMessage message = new(Settings.From!, email.Recipient, email.Subject, email.Body);
+            using MailMessage message = new(Settings.From!, email.Recipient, email.Subject, email.Body)
+            {
+                //Subjects and bodies may contain non-ASCII text, such as the Ukrainian support subject or a booking title.
+                SubjectEncoding = Encoding.UTF8,
+                BodyEncoding = Encoding.UTF8
+            };
             using SmtpClient client = new(Settings.Host!, Settings.Port)
             {
                 EnableSsl = Settings.EnableSsl

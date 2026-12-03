@@ -67,6 +67,46 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await Assert.That(attemptCount).IsEqualTo(1);
     }
 
+    /// <summary>A double click: the same pay request sent twice at once through the API and the payment simulator.</summary>
+    [Test]
+    public async ValueTask Handler_ShouldCreateOneAttempt_WhenRequestsArriveTogether(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
+
+        //Act
+        HttpResponseMessage[] messages = await Task.WhenAll(
+            thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken).AsTask(),
+            thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken).AsTask()
+        );
+
+        //Assert
+        try
+        {
+            HttpStatusCode[] statuses = messages.Select(m => m.StatusCode).ToArray();
+            await Assert.That(statuses).Contains(HttpStatusCode.Accepted);
+            await Assert.That(statuses.All(s => s is HttpStatusCode.Accepted or HttpStatusCode.Conflict)).IsTrue();
+            PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
+                await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == command.BookingId, cancellationToken));
+            await Assert.That(attempt.ProviderPaymentId).IsNotNull();
+            foreach(HttpResponseMessage message in messages.Where(m => m.StatusCode == HttpStatusCode.Accepted))
+            {
+                PayForBookingResponse? response = await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken);
+                await Assert.That(response!.AttemptId).IsEqualTo(attempt.Id);
+                await Assert.That(response.ProviderPaymentId).IsEqualTo(attempt.ProviderPaymentId);
+            }
+        }
+        finally
+        {
+            foreach(HttpResponseMessage message in messages)
+            {
+                message.Dispose();
+            }
+        }
+    }
+
     [Test]
     public async ValueTask Handler_ShouldAllowNewAttempt_AfterFailedAttempt(CancellationToken cancellationToken)
     {
@@ -91,6 +131,70 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
                 .OrderBy(a => a.CreatedAt).Select(a => a.Status).ToArrayAsync(cancellationToken);
             await Assert.That(statuses).IsEquivalentTo([PaymentAttemptStatus.Failed, PaymentAttemptStatus.Pending]);
         });
+    }
+
+    [Test]
+    [Arguments(BookingPaymentState.NotRequired)]
+    [Arguments(BookingPaymentState.PaymentSucceded)]
+    [Arguments(BookingPaymentState.PendingPayment)]
+    public async ValueTask Handler_ShouldFail_WhenPeriodWasTakenAfterFailedAttempt(BookingPaymentState otherState, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        BookingEntity failedBooking = await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, users[0].User.Id, paymentState: BookingPaymentState.PaymentFailed, pendingPaymentExpiresAt: TestBookings.ActivePaymentExpiresAt),
+            cancellationToken
+        );
+        await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, users[1].User.Id, paymentState: otherState, pendingPaymentExpiresAt: TestBookings.ActivePaymentExpiresAt),
+            cancellationToken
+        );
+        await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(failedBooking.Id);
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            BookingEntity booking = await db.Bookings.SingleAsync(b => b.Id == failedBooking.Id, cancellationToken);
+            await Assert.That(booking.PaymentState).IsEqualTo(BookingPaymentState.PaymentFailed);
+            int attempts = await db.PaymentAttempts.CountAsync(cancellationToken);
+            await Assert.That(attempts).IsEqualTo(0);
+        });
+    }
+
+    [Test]
+    [Arguments(BookingPaymentState.PaymentFailed)]
+    [Arguments(BookingPaymentState.PendingPayment)]
+    public async ValueTask Handler_ShouldAllowRetry_WhenOtherBookingNoLongerHoldsPeriod(BookingPaymentState otherState, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        BookingEntity failedBooking = await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, users[0].User.Id, paymentState: BookingPaymentState.PaymentFailed, pendingPaymentExpiresAt: TestBookings.ActivePaymentExpiresAt),
+            cancellationToken
+        );
+        //A failed payment and an expired hold do not hold the period.
+        DateTime otherExpiresAt = otherState == BookingPaymentState.PendingPayment ? TestBookings.ExpiredPaymentAt : TestBookings.ActivePaymentExpiresAt;
+        await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, users[1].User.Id, paymentState: otherState, pendingPaymentExpiresAt: otherExpiresAt),
+            cancellationToken
+        );
+        await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(failedBooking.Id);
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
     }
 
     [Test]

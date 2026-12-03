@@ -5,8 +5,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using RoomBooking.Data;
 using RoomBooking.Data.Entities.Bookings;
+using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.Data.Entities.Rooms;
+using RoomBooking.WebAPI.Features.Bookings;
 using RoomBooking.WebAPI.Features.Email.Options;
 using RoomBooking.WebAPI.Features.Email.Services;
 
@@ -105,8 +107,24 @@ public sealed class HandlePaymentWebhookHandler(
             );
             if(IsHoldExpired(booking, now))
             {
-                await QueueLatePaymentEmailAsync(attempt, booking, now, cancellationToken);
+                await QueueSupportEmailAsync(
+                    attempt, booking, supportAddress => thisSupportEmailFactory.CreateLatePayment(booking, attempt, now, supportAddress), cancellationToken
+                );
             }
+            return PaymentWebhookEventOutcome.Applied;
+        }
+
+        //A failed payment releases the period, so another booking may have taken it before this attempt succeeded.
+        bool isSlotTaken = await thisDbContext.Bookings.AsNoTracking().OccupyingPeriodOf(booking, now).AnyAsync(cancellationToken);
+        if(isSlotTaken)
+        {
+            thisLogger.LogWarning(
+                "Payment attempt {AttemptId} succeeded, but the period of booking {BookingId} is taken by another booking. A refund is required.",
+                attempt.Id, booking.Id
+            );
+            await QueueSupportEmailAsync(
+                attempt, booking, supportAddress => thisSupportEmailFactory.CreateSlotTakenPayment(booking, attempt, now, supportAddress), cancellationToken
+            );
             return PaymentWebhookEventOutcome.Applied;
         }
 
@@ -146,10 +164,10 @@ public sealed class HandlePaymentWebhookHandler(
     /// Queues the support notification in the same transaction as the webhook event, so a repeated or parallel delivery
     /// of the same event cannot queue a second one.
     /// </summary>
-    private async ValueTask QueueLatePaymentEmailAsync(
+    private async ValueTask QueueSupportEmailAsync(
         PaymentAttemptEntity attempt,
         BookingEntity booking,
-        DateTime receivedAt,
+        Func<string, EmailOutboxEntity> createEmail,
         CancellationToken cancellationToken
     )
     {
@@ -157,16 +175,13 @@ public sealed class HandlePaymentWebhookHandler(
         if(!supportOptions.IsConfigured)
         {
             thisLogger.LogWarning(
-                "Payment attempt {AttemptId} for booking {BookingId} succeeded late, but no support address is configured ('{Section}:Address').",
+                "Payment attempt {AttemptId} for booking {BookingId} needs a refund, but no support address is configured ('{Section}:Address').",
                 attempt.Id, booking.Id, SupportEmailOptions.SectionName
             );
             return;
         }
 
-        await thisDbContext.EmailOutbox.AddAsync(
-            thisSupportEmailFactory.CreateLatePayment(booking, attempt, receivedAt, supportOptions.Address!),
-            cancellationToken
-        );
+        await thisDbContext.EmailOutbox.AddAsync(createEmail(supportOptions.Address!), cancellationToken);
     }
 
     private static bool CanConfirm(BookingEntity booking, DateTime now)

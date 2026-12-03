@@ -5,6 +5,8 @@ namespace RoomBooking.Data.Entities.Payments;
 
 public sealed class PaymentAttemptEntityConfiguration : IEntityTypeConfiguration<PaymentAttemptEntity>
 {
+    public const string PendingAttemptPerBookingIndexName = "IX_PaymentAttempts_BookingId_Pending";
+
     #region IEntityTypeConfiguration<PaymentAttemptEntity>
     public void Configure(EntityTypeBuilder<PaymentAttemptEntity> builder)
     {
@@ -19,6 +21,10 @@ public sealed class PaymentAttemptEntityConfiguration : IEntityTypeConfiguration
         builder.HasOne(a => a.Booking).WithMany(b => b.PaymentAttempts).HasForeignKey(a => a.BookingId).IsRequired().OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(a => a.ProviderPaymentId).IsUnique();
         builder.HasIndex(a => a.BookingId);
+        //At most one attempt per booking may wait for the provider, so parallel pay requests cannot start two payments.
+        builder.HasIndex(a => a.BookingId, PendingAttemptPerBookingIndexName)
+            .IsUnique()
+            .HasFilter($"[{nameof(PaymentAttemptEntity.Status)}] = {(int)PaymentAttemptStatus.Pending}");
     }
     #endregion
 }

@@ -1,5 +1,6 @@
 ﻿using RoomBooking.Testing;
 using System.Net;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Seeders;
@@ -60,5 +61,25 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+    }
+
+    /// <summary>Both fields fail with the same validator code (<c>NotEmptyValidator</c>); each must get its own entry.</summary>
+    [Test]
+    public async ValueTask Handler_ShouldReportEachField_WhenFieldsFailWithSameCode(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        RegisterUserCommand command = TestCommands.RegisterUser(email: "", password: "");
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
+        HttpValidationProblemDetails? problem = await message.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await Assert.That(problem).IsNotNull();
+        await Assert.That(problem!.Errors.Keys).IsEquivalentTo(["email", "password"]);
+        await Assert.That(problem.Errors["email"]).IsNotEmpty();
+        await Assert.That(problem.Errors["password"]).IsNotEmpty();
     }
 }
