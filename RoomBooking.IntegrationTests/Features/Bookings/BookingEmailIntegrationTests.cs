@@ -126,7 +126,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         await CreateBookingAsync(command, cancellationToken);
 
         //Assert
-        string expectedSubject = $"Booking confirmed - Email test {marker}";
+        string expectedSubject = $"Бронювання підтверджено - Email test {marker}";
         JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
         await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
         await thisApp.WaitForOutboxDeliveredAsync(cancellationToken);
@@ -174,7 +174,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         CancellationToken cancellationToken
     )
     {
-        string expectedSubject = $"Booking confirmed - {command.Title}";
+        string expectedSubject = $"Бронювання підтверджено - {command.Title}";
         JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
         string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
         await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
