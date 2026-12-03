@@ -51,6 +51,13 @@ HTTPS redirection
 
 Винятки: `POST /api/bookings/pay` повертає `202 Accepted`, `GET .../calendar.ics` повертає файл.
 
+### Поточний час
+
+- Увесь API читає «зараз» лише з `TimeProvider`: у DI зареєстровано `TimeProvider.System` (`TryAddSingleton`, [DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)). `DateTime.UtcNow` / `DateTimeOffset.UtcNow` у коді API не використовуються.
+- `now` у цій специфікації — це `TimeProvider.GetUtcNow().UtcDateTime` (UTC). Кожен handler бере його **один раз** на початку і використовує для всіх перевірок запиту; окремо читається лише час завершення після виклику провайдера (`attempt.CompletedAt`).
+- Через `TimeProvider` працюють: створення, скасування, оплата бронювання та список активних бронювань (межі холду), webhook (`PaymentTime`, `CompletedAt`, `ReceivedAt`, прострочення холду) і перевірка свіжості його підпису, refresh-токени (видача `ExpiresAt` і перевірка при оновленні), `expires` access-токена при видачі (перевірку терміну дії при запиті виконує middleware JwtBearer), фабрики листів (`CreatedAt`, `NextAttemptAt`), `EmailOutboxWorker` (його `PeriodicTimer`, вибір листів і backoff), `DTSTAMP` у `.ics`.
+- Тести підміняють годинник на `FakeTimeProvider` (`RoomBooking.Testing.TestClock`) і перевіряють правила часу в точні моменти — наприклад, рівно в момент закінчення холду (`PendingPaymentExpireAt ≤ now` — холд уже прострочено).
+
 ### AuthorizedBehavior
 
 - Бере `ClaimsPrincipal` з `HttpContext`, шукає користувача через `UserManager.GetUserAsync` (claim `sub` → NameIdentifier).
@@ -216,7 +223,7 @@ stateDiagram-v2
 | `Booking.Overlaps` | Conflict → 409 | create booking |
 | `Booking.CannotBePaid` | Conflict → 409 | pay |
 | `Booking.CannotBeCancelled` | Conflict → 409 | cancel |
-| `Booking.CannotBeDownloaded` | Failure → 400 | calendar |
+| `Booking.CannotBeDownloaded` | Conflict → 409 | calendar |
 | `Booking.UserEmailMissing`, `Booking.RoomMissing` | — | оголошені, **не використовуються** |
 | `Payment.InProgress` | Conflict → 409 | pay |
 | `Payment.ProviderUnavailable` | Failure → 400 | pay |
@@ -350,8 +357,8 @@ stateDiagram-v2
 ### 6.4 `GET /api/bookings/{id}/calendar.ics` — завантажити iCalendar
 
 1. Не знайдено → 404; чуже → 403.
-2. `Cancelled` або `PaymentState ∉ {NotRequired, PaymentSucceded}` → `400 Booking.CannotBeDownloaded`.
-3. Відповідь: `text/calendar`, файл `booking-{id}.ics`, одна подія `VEVENT`: `UID = booking.Id`, `SUMMARY = title`, `LOCATION = room.Name`, `DTSTART/DTEND` в UTC.
+2. Скасоване (`Cancelled`) або неоплачене (`PaymentState ∉ {NotRequired, PaymentSucceded}`, тобто `PendingPayment` чи `PaymentFailed`) → `409 Booking.CannotBeDownloaded`. Як і для оплати й скасування, це «неможливо в поточному стані бронювання», а не помилка запиту.
+3. Відповідь: `text/calendar`, файл `booking-{id}.ics`, одна подія `VEVENT`: `UID = booking.Id`, `SUMMARY = title`, `LOCATION = room.Name`, `DTSTART/DTEND` в UTC, `DTSTAMP` (момент створення файлу) = `now` з `TimeProvider` (Ical.Net сам читав би системний годинник).
 
 ---
 
@@ -365,7 +372,7 @@ stateDiagram-v2
 
 > **Сума і валюта задаються клієнтом** — сервер не має ціни кімнати й ніяк не звіряє суму.
 
-**Логіка** (`now` береться з `TimeProvider`):
+**Логіка** (`now` — див. [«Поточний час»](#поточний-час)):
 
 | # | Перевірка / дія | Результат |
 |---|---|---|
@@ -603,12 +610,11 @@ flowchart TD
 
 ### Узгодженість / дрібниці
 
-16. `CreateBooking`, `CancelBooking`, `GetActiveBookings`, `EmailOutboxWorker` використовують `DateTime.UtcNow`, а `PayForBooking` і webhook — `TimeProvider`. Тести з підробленим часом бачитимуть різний «зараз».
-17. Константа холду 15 хв захардкоджена.
-18. `Payment.ProviderUnavailable` мапиться на 400, хоча це помилка залежності (502/503 точніше). `Booking.CannotBeDownloaded` — 400, тоді як аналогічні «неможливо в цьому стані» — 409.
-19. Створення бронювання повертає 200 замість 201.
-20. Enum-и в JSON — числа (`status: 0`, `outcome: 1`) — неочевидно для клієнтів.
-21. Немає ендпоінтів «мої бронювання» і «статус оплати/бронювання» — після `202` клієнт не може дізнатися результат, крім як через `GET /active` (де `PaymentFailed` просто зникне).
-22. `BookingDto.cancelled` у `/active` завжди `false` (скасовані відфільтровані).
-23. Outbox: один лист за 2 с (~30/хв), без ліміту спроб, без claim-блокування для кількох інстансів.
-24. Невикористані коди помилок: `Booking.UserEmailMissing`, `Booking.RoomMissing`; недосяжні: `Auth.UserLockedOut`, `Auth.Requires2FA`.
+16. Константа холду 15 хв захардкоджена.
+17. `Payment.ProviderUnavailable` мапиться на 400, хоча це помилка залежності (502/503 точніше).
+18. Створення бронювання повертає 200 замість 201.
+19. Enum-и в JSON — числа (`status: 0`, `outcome: 1`) — неочевидно для клієнтів.
+20. Немає ендпоінтів «мої бронювання» і «статус оплати/бронювання» — після `202` клієнт не може дізнатися результат, крім як через `GET /active` (де `PaymentFailed` просто зникне).
+21. `BookingDto.cancelled` у `/active` завжди `false` (скасовані відфільтровані).
+22. Outbox: один лист за 2 с (~30/хв), без ліміту спроб, без claim-блокування для кількох інстансів.
+23. Невикористані коди помилок: `Booking.UserEmailMissing`, `Booking.RoomMissing`; недосяжні: `Auth.UserLockedOut`, `Auth.Requires2FA`.
