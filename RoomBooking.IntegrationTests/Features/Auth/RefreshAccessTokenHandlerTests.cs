@@ -39,6 +39,26 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
         });
     }
 
+    /// <summary>A refresh token works once: after it was exchanged, a stolen copy of it must not give new tokens.</summary>
+    [Test]
+    public async ValueTask Handler_ShouldFail_WhenRefreshTokenWasAlreadyUsed(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+        string usedToken = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.RefreshTokens.Select(token => token.Value).SingleAsync(cancellationToken));
+        thisApp.HttpClient.DefaultRequestHeaders.Add("Cookie", $"{HttpContextExtensions.RefreshTokenKey}={usedToken}");
+        using HttpResponseMessage firstRefresh = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
+        await Assert.That(firstRefresh.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        //Act
+        using HttpResponseMessage secondRefresh = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
+
+        //Assert
+        await Assert.That(secondRefresh.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+    }
+
     [Test]
     public async ValueTask Handler_ShouldFail_WhenRefreshTokenNotFound(CancellationToken cancellationToken)
     {

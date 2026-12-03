@@ -64,6 +64,21 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
     }
 
     [Test]
+    public async ValueTask Handler_ShouldFail_WhenRoomNotFound(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+        GetActiveBookingsQuery query = new(Guid.NewGuid(), TestDay);
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    [Test]
     public async ValueTask Handler_ShouldReturnFullBookingsForCurrentUserAndPeriodsForOthers(CancellationToken cancellationToken)
     {
         //Arrange
