@@ -128,7 +128,7 @@ Customers pay in their own currency: the payment provider charges `price` in `cu
 - Formula, the same for every currency: `AmountTarget = Round(Amount * ExchangeRate, 2, MidpointRounding.AwayFromZero)`. The rate is rounded to the stored 12 decimal places before it is used, so `CurrencyConversion.Recalculate(attempt)` repeats the stored result exactly. When the payment is already in EUR the rate is `1` and **no rate is requested**.
 - The amount is fixed when the attempt is created. Resuming the attempt after a provider timeout, and the webhook, never touch it, so a rate change between the pay request and the webhook does not change `AmountTarget`.
 - Without a rate the attempt is not created and nothing is sent to the payment provider: an unknown currency returns `422` with `errors.currency` (`ExchangeRate.UnsupportedCurrency`), an unreachable rate provider returns `400 ExchangeRate.ProviderUnavailable` with a message to try again later. `currency` must be three upper-case letters (`USD`, `UAH`).
-- The pay response also returns `amount`, `currency`, `amountTarget`, `targetCurrency`, `exchangeRate` and `exchangeRateDate`.
+- The pay response is unchanged (`attemptId`, `providerPaymentId`, `status`): the conversion is accounting data and is read from `PaymentAttempts`.
 
 The conversion service itself does not depend on EUR: `ICurrencyConverter.ConvertAsync(amount, from, to)` converts between any two currencies, and the pay handler passes `PaymentAccounting.Currency` as the target. The attempt does not store the target currency while it is always EUR. If accounting switches to another currency, do it in one release: add a `TargetCurrency` column to `PaymentAttempts` whose migration fills existing rows with `EUR` (`defaultValue: "EUR"`), write it in `CurrencyConversion.ApplyTo` and read it in `PayForBookingResponse.From`, then change `PaymentAccounting.Currency`. The Web API applies migrations at startup, so no attempt in the new currency is saved without the column. From then on, sum `AmountTarget` per `TargetCurrency`.
 
@@ -169,7 +169,7 @@ Frankfurter's blended rate is calculated by Frankfurter from many central banks;
    { "bookingId": "<booking id>", "price": 100, "currency": "USD" }
    ```
 
-   The `202` response contains `amountTarget` = `100 * rate` rounded to cents (`91.98` at `0.91981`), `targetCurrency` = `EUR`, and `exchangeRate` and `exchangeRateDate` from Frankfurter. The same values are in the `PaymentAttempts` table (see DbGate). Pay with `"currency": "EUR"` to see `amountTarget = 100.00` without a call to Frankfurter, or with `"currency": "XYZ"` to get `422`.
+   After the `202` response, the attempt in the `PaymentAttempts` table (see DbGate) has `AmountTarget` = `100 * ExchangeRate` rounded to cents (`91.98` at `0.91981`), with `ExchangeRate` and `ExchangeRateDate` from Frankfurter. Pay with `"currency": "EUR"` to see `AmountTarget = 100.00` without a call to Frankfurter, or with `"currency": "XYZ"` to get `422`.
 
 To run the Web API with Frankfurter outside the AppHost defaults, set `ExchangeRates__Provider=Frankfurter` (and optionally `ExchangeRates__Frankfurter__Providers=ecb`) in its environment.
 

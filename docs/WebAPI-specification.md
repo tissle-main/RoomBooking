@@ -412,7 +412,7 @@ stateDiagram-v2
 | 8c | успіх → `attempt.ProviderPaymentId = …`; SaveChanges | `202 Accepted` |
 | 9 | якщо SaveChanges кроку 8 ловить `DbUpdateConcurrencyException` (`RowVersion`: паралельний запит відновив ту саму спробу і зберіг першим) — спроба перечитується; той самий `ProviderPaymentId` → `202` з ним, інакше — помилка провайдера або `409 Payment.InProgress` | |
 
-Відповідь `202`: `{ "attemptId": Guid, "providerPaymentId": string, "status": 0, "amount": 100, "currency": "USD", "amountTarget": 80.00, "targetCurrency": "EUR", "exchangeRate": 0.8, "exchangeRateDate": "2026-12-01" }` (`0 = Pending`). Списується `amount` у `currency`; `amountTarget` — лише облікова сума в `targetCurrency`. Остаточний результат приходить пізніше webhook-ом; клієнт **не має ендпоінта**, щоб дізнатися статус оплати/бронювання.
+Відповідь `202`: `{ "attemptId": Guid, "providerPaymentId": string, "status": 0 }` (`0 = Pending`). Конвертація (7.3) — облікові дані: у відповідь не входить, зберігається лише в `PaymentAttempts`. Остаточний результат приходить пізніше webhook-ом; клієнт **не має ендпоінта**, щоб дізнатися статус оплати/бронювання.
 
 **Паралельні та повторні запити** для одного бронювання:
 

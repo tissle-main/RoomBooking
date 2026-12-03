@@ -49,9 +49,7 @@ public sealed class PayForBookingCurrencyTests(AppFixture thisApp)
         ErrorOr<PayForBookingResponse> result = await PayAsync(user, booking, 100m, "USD", payments, new TestExchangeRateProvider(), cancellationToken);
 
         //Assert
-        await Assert.That(result.Value.AmountTarget).IsEqualTo(80.00m);
-        await Assert.That(result.Value.TargetCurrency).IsEqualTo("EUR");
-        await Assert.That(result.Value.ExchangeRate).IsEqualTo(0.8m);
+        await Assert.That(result.IsError).IsFalse();
         PaymentAttemptEntity attempt = await GetAttemptAsync(cancellationToken);
         await Assert.That(attempt.Amount).IsEqualTo(100m);
         await Assert.That(attempt.Currency).IsEqualTo("USD");
@@ -75,7 +73,7 @@ public sealed class PayForBookingCurrencyTests(AppFixture thisApp)
         ErrorOr<PayForBookingResponse> result = await PayAsync(user, booking, 100m, "EUR", new RecordingPaymentService(), rates, cancellationToken);
 
         //Assert
-        await Assert.That(result.Value.AmountTarget).IsEqualTo(100.00m);
+        await Assert.That(result.IsError).IsFalse();
         await Assert.That(rates.Calls).IsEqualTo(0);
         PaymentAttemptEntity attempt = await GetAttemptAsync(cancellationToken);
         await Assert.That(attempt.AmountTarget).IsEqualTo(100.00m);
@@ -165,7 +163,7 @@ public sealed class PayForBookingCurrencyTests(AppFixture thisApp)
         ErrorOr<PayForBookingResponse> result = await PayAsync(user, booking, 100m, "USD", payments, rates, cancellationToken);
 
         //Assert
-        await Assert.That(result.Value.AmountTarget).IsEqualTo(80.00m);
+        await Assert.That(result.IsError).IsFalse();
         await Assert.That(rates.Calls).IsEqualTo(1);
         PaymentAttemptEntity attempt = await GetAttemptAsync(cancellationToken);
         await Assert.That(attempt.AmountTarget).IsEqualTo(80.00m);

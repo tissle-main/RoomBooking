@@ -355,17 +355,13 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
-        PayForBookingResponse? response = await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
-        await Assert.That(response!.AmountTarget).IsEqualTo(80.00m);
-        await Assert.That(response.TargetCurrency).IsEqualTo("EUR");
-        await Assert.That(response.ExchangeRate).IsEqualTo(0.8m);
-        await Assert.That(response.Amount).IsEqualTo(100m);
-        await Assert.That(response.Currency).IsEqualTo("USD");
         PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
             await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == command.BookingId, cancellationToken));
+        await Assert.That(attempt.Amount).IsEqualTo(100m);
+        await Assert.That(attempt.Currency).IsEqualTo("USD");
         await Assert.That(attempt.AmountTarget).IsEqualTo(80.00m);
         await Assert.That(attempt.ExchangeRate).IsEqualTo(0.8m);
         await Assert.That(attempt.ExchangeRateSource).IsEqualTo("Fixed");
