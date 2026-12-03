@@ -4,18 +4,26 @@ namespace RoomBooking.AppHost.Settings;
 
 public sealed class AppHostSettings
 {
+    public DatabaseSettings Database { get; set; } = new();
     public MailpitSettings Mailpit { get; set; } = new();
     public EmailSettings Email { get; set; } = new();
     public PaymentSettings Payment { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
+        DatabaseSettings database = new();
+        MailpitSettings mailpit = new();
         return new AppHostSettings
         {
+            Database = new DatabaseSettings
+            {
+                Name = configuration.GetValue("Database:Name", database.Name)!
+            },
             Mailpit = new MailpitSettings
             {
-                HttpPort = configuration.GetValue("Mailpit:HttpPort", 8025),
-                SmtpPort = configuration.GetValue("Mailpit:SmtpPort", 1025)
+                HttpPort = configuration.GetValue("Mailpit:HttpPort", mailpit.HttpPort),
+                SmtpPort = configuration.GetValue("Mailpit:SmtpPort", mailpit.SmtpPort),
+                Persistent = configuration.GetValue("Mailpit:Persistent", mailpit.Persistent)
             },
             Email = new EmailSettings
             {

@@ -1,4 +1,5 @@
-﻿using ErrorOr;
+﻿using System.Text.Json;
+using ErrorOr;
 using Mediator;
 using Microsoft.AspNetCore.Mvc;
 
@@ -6,6 +7,22 @@ namespace RoomBooking.WebAPI.Extensions;
 
 public static class ErrorExtensions
 {
+    /// <summary>Metadata key of a validation error that holds the name of the invalid property.</summary>
+    public const string PropertyNameMetadataKey = "PropertyName";
+
+    /// <summary>
+    /// The key of a validation error in the 422 response: the invalid property in JSON naming (<c>email</c>, <c>period.start</c>),
+    /// or the error code when the error does not name a property.
+    /// </summary>
+    private static string GetValidationErrorKey(Error error)
+    {
+        if(error.Metadata?.GetValueOrDefault(PropertyNameMetadataKey) is string { Length: > 0 } propertyName)
+        {
+            return string.Join('.', propertyName.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
+        }
+        return error.Code;
+    }
+
     public static ProblemDetails ToProblemDetails(this Error error)
     {
         return new ProblemDetails()
@@ -38,10 +55,9 @@ public static class ErrorExtensions
                 Status = StatusCodes.Status422UnprocessableEntity,
                 Title = validationError.Code,
                 Detail = validationError.Description,
-                Errors = errors.Select(error =>
-                {
-                    return new KeyValuePair<string, string[]>(error.Code, [error.Description]);
-                }).ToDictionary()
+                Errors = errors
+                    .GroupBy(GetValidationErrorKey)
+                    .ToDictionary(group => group.Key, group => group.Select(error => error.Description).ToArray())
             };
         }
         ProblemDetails problemDetails = errors[0].ToProblemDetails();

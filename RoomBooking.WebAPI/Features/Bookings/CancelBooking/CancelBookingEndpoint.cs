@@ -28,13 +28,4 @@ public static class CancelBookingEndpoint
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();
     }
-    public static async ValueTask<HttpResponseMessage> SendCancelBooking(
-        this HttpClient httpClient,
-        CancelBookingCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        string url = UrlPath.Replace("{id:guid}", command.BookingId.ToString(), StringComparison.Ordinal);
-        return await httpClient.PatchAsync(url, content: null, cancellationToken);
-    }
 }

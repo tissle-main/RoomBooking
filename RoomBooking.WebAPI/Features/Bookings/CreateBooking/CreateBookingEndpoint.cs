@@ -32,27 +32,4 @@ public static class CreateBookingEndpoint
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();
     }
-
-    public static async ValueTask<HttpResponseMessage> SendCreateBooking(
-        this HttpClient httpClient,
-        CreateBookingCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        return await httpClient.PostAsJsonAsync(UrlPath, command, cancellationToken);
-    }
-    public static async ValueTask<(HttpResponseMessage Message, BookingDto? Booking)> SendCreateBooking2(
-        this HttpClient httpClient,
-        CreateBookingCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        HttpResponseMessage message = await httpClient.SendCreateBooking(command, cancellationToken);
-        if (message.IsSuccessStatusCode)
-        {
-            BookingDto? booking = await message.Content.ReadFromJsonAsync<BookingDto>(cancellationToken);
-            return (message, booking);
-        }
-        return (message, null);
-    }
 }

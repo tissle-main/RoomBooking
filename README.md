@@ -46,7 +46,7 @@ Email configuration is optional. Without an SMTP host and sender address, bookin
 
 ### Support address
 
-`Email:Support:Address` (AppHost, forwarded to the Web API as `Email__Support__Address`) is where the support team is notified about late payments. Local runs and tests use `support@example.test`, configured in the AppHost `appsettings.Development.json` and `appsettings.Testing.json`; Mailpit captures these messages too. If no address is configured, the late payment is only logged. Set a real address for deployed environments:
+`Email:Support:Address` (AppHost, forwarded to the Web API as `Email__Support__Address`) is where the support team is notified about payments that need a refund (late payments and payments for a taken period). Local runs and tests use `support@example.test`, configured in the AppHost `appsettings.Development.json` and `appsettings.Testing.json`; Mailpit captures these messages too. If no address is configured, the late payment is only logged. Set a real address for deployed environments:
 
 ```powershell
 dotnet user-secrets set "Email:Support:Address" "support@example.com" --project .\RoomBooking.AppHost
@@ -56,9 +56,11 @@ dotnet user-secrets set "Email:Support:Address" "support@example.com" --project 
 
 Payment is asynchronous. `POST /api/bookings/pay` creates a payment attempt, registers it with the provider, and answers `202 Accepted` with `attemptId` and `providerPaymentId`. The booking stays in `PendingPayment`. The provider reports the result later at `POST /api/payments/webhook`:
 
+- A booking has at most one `Pending` attempt (a filtered unique index on `PaymentAttempts.BookingId`), so two pay requests sent at once (a double click) start one payment. The attempt id is sent to the provider as the `Idempotency-Key`. If the provider does not answer in time, the request returns `400 Payment.ProviderTimeout` and the attempt stays `Pending` without a provider payment id; the next pay request for the booking resends the same attempt with the same key instead of creating a new one, and the provider answers with the payment it already has. A pending attempt that already has a provider payment id returns `409 Payment.InProgress`.
 - A booking can be paid only while its 15-minute hold (`PendingPaymentExpireAt`) is active. Paying an expired booking returns `409 Conflict`, because the period is no longer reserved.
-- `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking: the booking stays expired, the customer gets no confirmation, and one email with the subject `Late booking payment` is queued to the support address. It contains the booking id, the payment attempt id, the provider payment id, and the time the confirmation was received (UTC), so the payment can be found and refunded. The email is queued in the same transaction as the event, so repeated deliveries of the event, or a second success for the same attempt, do not queue another one.
+- `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking: the booking stays expired, the customer gets no confirmation, and one email with the subject `Запізніла оплата бронювання` (late booking payment) is queued to the support address. It contains the booking id, the payment attempt id, the provider payment id, and the time the confirmation was received (UTC), so the payment can be found and refunded. The email is queued in the same transaction as the event, so repeated deliveries of the event, or a second success for the same attempt, do not queue another one.
 - `payment.failed` marks the attempt `Failed` and the booking `PaymentFailed`. A failure that arrives after a success of the same attempt is recorded and ignored.
+- A failed payment releases the period, so another user can book it while the first hold is still active. A retried payment of the first booking then returns `409 Booking.SlotTaken`. If the period is taken after the retry has started, its success is recorded but does not confirm the booking, and one email with the subject `Booking payment for a taken period` (same details as above) is queued to the support address for a refund.
 - Each provider event id is stored in `PaymentWebhookEvents`, so a repeated delivery (even after an API restart) changes nothing. A second success for an already succeeded attempt is also ignored.
 - Events with a missing, expired, or invalid signature get `401`. Events for unknown payment ids get `404`. Neither changes any booking.
 
@@ -130,4 +132,8 @@ dotnet run --project .\RoomBooking.UnitTests\RoomBooking.UnitTests.csproj
 dotnet run --project .\RoomBooking.IntegrationTests\RoomBooking.IntegrationTests.csproj
 ```
 
-The integration tests start the Aspire AppHost and require Docker or Podman to be running.
+The integration tests start the Aspire AppHost with the `Testing` launch profile and require Docker or Podman to be running. They clear the database and Mailpit before every test, so `appsettings.Testing.json` keeps them away from local data: they use their own database (`appdb_tests`) in the shared SQL Server container, and their own Mailpit container on ports `8026` (web UI) and `1026` (SMTP), which is removed when the run ends.
+
+Test data comes from the `RoomBooking.Testing` project: fixed valid values (`TestUsers`, `TestCommands`, `TestBookings`) and `HttpClient` helpers for each endpoint. A test changes only the value it checks, for example `TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits)`.
+
+The Web API reads the current time only from `TimeProvider`. Tests in `RoomBooking.IntegrationTests/Handlers` run handlers and the email outbox worker in the test process with a `FakeTimeProvider` (`TestClock`) against the test database, so time rules are checked at exact moments, such as the end of the 15-minute payment hold or the next email retry.

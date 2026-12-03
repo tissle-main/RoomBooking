@@ -8,12 +8,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="FluentValidation.Validators.UnitTestExtension" Version="1.12.0.5" />
     <PackageReference Include="TUnit" Version="1.8*" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\RoomBooking.WebAPI\RoomBooking.WebAPI.csproj" />
+    <ProjectReference Include="..\RoomBooking.Testing\RoomBooking.Testing.csproj" />
   </ItemGroup>
 
 </Project>

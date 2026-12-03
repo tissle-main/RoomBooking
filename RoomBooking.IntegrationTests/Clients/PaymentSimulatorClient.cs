@@ -1,3 +1,4 @@
+using RoomBooking.Testing;
 using System.Net;
 using System.Text.Json;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
@@ -34,7 +35,7 @@ public static class PaymentSimulatorClient
     /// <summary>Starts the payment and lets the simulator report success for it.</summary>
     public static async ValueTask<PayForBookingResponse> PayAndSucceedAsync(this AppFixture app, PayForBookingCommand command, CancellationToken cancellationToken)
     {
-        using HttpResponseMessage payResponse = await app.HttpClient.SendPayForBooking(command, cancellationToken);
+        using HttpResponseMessage payResponse = await app.HttpClient.SendPayForBookingAsync(command, cancellationToken);
         if(payResponse.StatusCode != HttpStatusCode.Accepted)
         {
             throw new InvalidOperationException($"Payment was not accepted: {(int)payResponse.StatusCode} {await payResponse.Content.ReadAsStringAsync(cancellationToken)}");

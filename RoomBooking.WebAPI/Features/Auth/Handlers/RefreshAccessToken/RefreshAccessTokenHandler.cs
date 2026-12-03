@@ -11,7 +11,8 @@ namespace RoomBooking.WebAPI.Features.Auth.Handlers.RefreshAccessToken;
 public sealed class RefreshAccessTokenHandler(
     AppDbContext thisDbContext,
     IHttpContextAccessor thisHttpContextAccessor,
-    IMediator thisMediator
+    IMediator thisMediator,
+    TimeProvider thisTimeProvider
 ) : ICommandHandler<RefreshAccessTokenCommand, ErrorOr<RefreshAccessTokenResponse>>
 {
     #region ICommandHandler<RefreshAccessTokenCommand, ErrorOr<RefreshAccessTokenResponse>>
@@ -25,7 +26,7 @@ public sealed class RefreshAccessTokenHandler(
             e => e.Value == refreshToken,
             cancellationToken
         );
-        if(entity is null || DateTime.UtcNow > entity.ExpiresAt)
+        if(entity is null || thisTimeProvider.GetUtcNow().UtcDateTime > entity.ExpiresAt)
         {
             return Error.Unauthorized();
         }

@@ -1,4 +1,5 @@
 using ErrorOr;
+using Polly.Timeout;
 
 namespace RoomBooking.WebAPI.Features.Payment.Services;
 
@@ -35,6 +36,12 @@ public sealed class SimulatorPaymentService(HttpClient thisHttpClient, ILogger<S
         {
             thisLogger.LogWarning(exception, "Payment simulator request for attempt {AttemptId} failed.", attemptId);
             return PaymentErrors.PaymentProviderUnavailable(exception.Message);
+        }
+        //HttpClient.Timeout throws TaskCanceledException, the resilience pipeline throws TimeoutRejectedException.
+        catch(Exception exception) when(exception is TimeoutRejectedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            thisLogger.LogWarning(exception, "Payment simulator request for attempt {AttemptId} timed out.", attemptId);
+            return PaymentErrors.PaymentProviderTimeout();
         }
     }
     #endregion

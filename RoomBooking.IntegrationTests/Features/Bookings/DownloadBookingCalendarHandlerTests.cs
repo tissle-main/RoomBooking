@@ -1,24 +1,15 @@
 using System.Net;
-using Bogus;
-using Microsoft.EntityFrameworkCore;
+using RoomBooking.Testing;
 using RoomBooking.Data.Entities.Bookings;
+using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
-using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
-using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
-using RoomBooking.WebAPI.Features.Bookings.Dtos;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
 {
-    private static readonly DateTimeOffset StartTime = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static readonly DateTimeOffset EndTime = new(2030, 1, 1, 11, 0, 0, TimeSpan.Zero);
-
     private async ValueTask<BookingEntity> AddBookingAsync(
         UserEntity user,
         BookingPaymentState paymentState,
@@ -27,23 +18,15 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         Guid? roomId = null
     )
     {
-        Guid bookingRoomId = roomId ?? await thisApp.ExecuteDbContextAsync(async db =>
-            await db.Rooms.Select(room => room.Id).FirstAsync(cancellationToken));
-        BookingEntity booking = new Faker<BookingEntity>().Valid(bookingRoomId)
-            .WithUserId(user.Id)
-            .WithBookingPeriod(StartTime, EndTime)
-            .WithPaymentState(paymentState)
-            .Generate();
-        booking.Title = "Planning, meeting\r\nSecond line";
-        booking.Cancelled = cancelled;
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            await db.Bookings.AddAsync(booking, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-        });
-        return booking;
+        Guid bookingRoomId = roomId ?? (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        BookingEntity booking = TestBookings.Create(bookingRoomId, user.Id, paymentState: paymentState, cancelled: cancelled);
+        return await thisApp.AddBookingAsync(booking, cancellationToken);
     }
 
+    /// <summary>
+    /// The calendar format (escaping, UTC times, no description) is checked by BookingCalendarServiceTests;
+    /// this checks the HTTP response and that the stored booking and its room reach the calendar.
+    /// </summary>
     [Test]
     [Arguments(BookingPaymentState.NotRequired)]
     [Arguments(BookingPaymentState.PaymentSucceded)]
@@ -54,46 +37,21 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        (Guid roomId, string originalRoomName) = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            var room = await db.Rooms.FirstAsync(cancellationToken);
-            string previousName = room.Name;
-            room.Name = "Room, 1\nNorth wing";
-            await db.SaveChangesAsync(cancellationToken);
-            return (room.Id, previousName);
-        });
-        BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, roomId);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: paymentState == BookingPaymentState.NotRequired, cancellationToken, name: "Room 1");
+        BookingEntity booking = await AddBookingAsync(user, paymentState, false, cancellationToken, room.Id);
 
-        try
-        {
-            //Act
-            using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
-            string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
-            using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
-            string repeatedCalendar = await repeatedMessage.Content.ReadAsStringAsync(cancellationToken);
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
+        string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
 
-            //Assert
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
-            await Assert.That(message.Content.Headers.ContentType?.MediaType).IsEqualTo("text/calendar");
-            await Assert.That(message.Content.Headers.ContentDisposition?.FileName).IsEqualTo($"booking-{booking.Id}.ics");
-            await Assert.That(calendar.Contains($"UID:{booking.Id:D}")).IsTrue();
-            await Assert.That(repeatedCalendar.Contains($"UID:{booking.Id:D}")).IsTrue();
-            await Assert.That(calendar.Contains("DESCRIPTION:")).IsFalse();
-            await Assert.That(calendar.Contains("SUMMARY:Planning\\, meeting\\nSecond line")).IsTrue();
-            await Assert.That(calendar.Contains("LOCATION:Room\\, 1\\nNorth wing")).IsTrue();
-            await Assert.That(calendar.Contains("DTSTART:20300101T100000Z")).IsTrue();
-            await Assert.That(calendar.Contains("DTEND:20300101T110000Z")).IsTrue();
-        }
-        finally
-        {
-            await thisApp.ExecuteDbContextAsync(async db =>
-            {
-                var room = await db.Rooms.SingleAsync(entity => entity.Id == roomId, cancellationToken);
-                room.Name = originalRoomName;
-                await db.SaveChangesAsync(cancellationToken);
-            });
-        }
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(message.Content.Headers.ContentType?.MediaType).IsEqualTo("text/calendar");
+        await Assert.That(message.Content.Headers.ContentDisposition?.FileName).IsEqualTo($"booking-{booking.Id}.ics");
+        await Assert.That(calendar).Contains($"UID:{booking.Id:D}");
+        await Assert.That(calendar).Contains($"SUMMARY:{TestBookings.Title}");
+        await Assert.That(calendar).Contains($"LOCATION:{room.Name}");
     }
 
     [Test]
@@ -103,7 +61,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(Guid.NewGuid(), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -114,12 +72,12 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         BookingEntity booking = await AddBookingAsync(users[0].User, BookingPaymentState.NotRequired, false, cancellationToken);
         await thisApp.AuthenticateAsAsync(users[1].User, users[1].Password, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
@@ -130,10 +88,10 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(Guid.NewGuid(), cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
@@ -152,13 +110,13 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
         BookingEntity booking = await AddBookingAsync(user, paymentState, cancelled, cancellationToken);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendar(booking.Id, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 }

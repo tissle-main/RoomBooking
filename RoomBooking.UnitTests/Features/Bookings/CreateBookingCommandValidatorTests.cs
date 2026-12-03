@@ -1,7 +1,6 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using FluentValidation.TestHelper;
 using RoomBooking.Data.Entities.Bookings;
-using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
 namespace RoomBooking.UnitTests.Features.Bookings;
@@ -14,7 +13,7 @@ public sealed class CreateBookingCommandValidatorTests
     public async ValueTask Validator_ShouldPass_WhenCommandIsValid(CancellationToken cancellationToken)
     {
         //Arrange
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid().Generate());
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid());
 
         //Act
         TestValidationResult<CreateBookingCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -27,7 +26,7 @@ public sealed class CreateBookingCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenTitleIsEmpty(CancellationToken cancellationToken)
     {
         //Arrange
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid().WithEmptyTitle().Generate());
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid(), title: string.Empty);
 
         //Act
         TestValidationResult<CreateBookingCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -40,7 +39,7 @@ public sealed class CreateBookingCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenTitleIsTooLarge(CancellationToken cancellationToken)
     {
         //Arrange
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid().WithTooLargeTitle().Generate());
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid(), title: new string('a', BookingEntityConstaints.TitleMaxLength + 1));
 
         //Act
         TestValidationResult<CreateBookingCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -53,7 +52,7 @@ public sealed class CreateBookingCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenBookingPeriodIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
-        CreateBookingCommand command = new(new Faker<BookingEntity>().Valid().WithInvalidBookingPeriod().Generate());
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid(), start: TestBookings.DefaultEnd, end: TestBookings.DefaultStart);
 
         //Act
         TestValidationResult<CreateBookingCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);

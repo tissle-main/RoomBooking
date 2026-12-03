@@ -11,7 +11,7 @@ using RoomBooking.WebAPI.Features.Email.Services;
 
 namespace RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
-public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEmailFactory emailFactory) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
+public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEmailFactory emailFactory, TimeProvider thisTimeProvider) : ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
 {
     #region ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
     public async ValueTask<ErrorOr<BookingDto>> Handle(CreateBookingCommand command, CancellationToken cancellationToken)
@@ -25,7 +25,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
         BookingEntity booking = command.ToSource();
         booking.UserId = command.User.Id;
         booking.PaymentState = room.IsFree ? BookingPaymentState.NotRequired : BookingPaymentState.PendingPayment;
-        DateTime now = DateTime.UtcNow;
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         if(booking.PaymentState == BookingPaymentState.PendingPayment)
         {
             booking.PendingPaymentExpireAt = now.AddMinutes(15);
@@ -33,16 +33,9 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
         booking.StartTime = booking.StartTime.ToUniversalTime();
         booking.EndTime = booking.EndTime.ToUniversalTime();
 
-        bool isOverlapping = await thisDbContext.Bookings.AsNoTracking().AnyAsync(
-            b => b.RoomId == booking.RoomId
-                 && !b.Cancelled
-                 && (b.PaymentState == BookingPaymentState.NotRequired
-                     || b.PaymentState == BookingPaymentState.PaymentSucceded
-                     || (b.PaymentState == BookingPaymentState.PendingPayment && b.PendingPaymentExpireAt > now))
-                 && booking.StartTime < b.EndTime
-                 && booking.EndTime > b.StartTime,
-            cancellationToken
-        );
+        bool isOverlapping = await thisDbContext.Bookings.AsNoTracking()
+            .OccupyingPeriod(booking.RoomId, booking.StartTime, booking.EndTime, now)
+            .AnyAsync(cancellationToken);
         if(isOverlapping)
         {
             return BookingErrors.BookingOverlaps();

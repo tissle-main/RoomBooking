@@ -1,142 +1,96 @@
+using System.Net;
 using System.Text.Json;
-using Bogus;
+using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Clients;
-using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
-using RoomBooking.WebAPI.Features.Email;
-using RoomBooking.WebAPI.Features.Payment.Webhook;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
 {
+    private static DateTimeOffset StartTime { get; } = new(2030, 4, 5, 10, 30, 0, TimeSpan.Zero);
+    private static DateTimeOffset EndTime { get; } = new(2030, 4, 5, 12, 0, 0, TimeSpan.Zero);
+
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async ValueTask BookingEmail_ShouldContainBookingDetails(bool paymentRequired, CancellationToken cancellationToken)
+    public async ValueTask BookingEmail_ShouldBeSentRightAway_WhenRoomIsFree(CancellationToken cancellationToken)
     {
+        //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
-        (Guid roomId, string roomName) = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(item => item.Name).FirstAsync(cancellationToken);
-            room.IsFree = !paymentRequired;
-            await db.SaveChangesAsync(cancellationToken);
-            return (room.Id, room.Name);
-        });
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: true, cancellationToken);
+        CreateBookingCommand command = CreateUniqueBooking(room.Id);
 
-        DateTimeOffset startTime = new(2030, 4, 5, 10, 30, 0, TimeSpan.Zero);
-        DateTimeOffset endTime = new(2030, 4, 5, 12, 0, 0, TimeSpan.Zero);
-        BookingEntity booking = new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(startTime, endTime).Generate();
-        booking.Title = $"Email test {Guid.NewGuid():N}";
-        CreateBookingCommand createCommand = new(booking);
+        //Act
+        BookingDto booking = await CreateBookingAsync(command, cancellationToken);
 
-        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
-        using(createResponse)
-        {
-            await Assert.That(createResponse.IsSuccessStatusCode).IsTrue();
-            await Assert.That(bookingDto).IsNotNull();
-        }
+        //Assert
+        await Assert.That(await CountOutboxEmailsAsync(user, cancellationToken)).IsEqualTo(1);
+        await AssertConfirmationEmailAsync(user, command, room, booking, cancellationToken);
+    }
 
-        if(paymentRequired)
-        {
-            int outboxCountBeforePayment = await thisApp.ExecuteDbContextAsync(async db =>
-                await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
-            await Assert.That(outboxCountBeforePayment).IsEqualTo(0);
+    [Test]
+    public async ValueTask BookingEmail_ShouldBeSentOnlyAfterPaymentSucceeds_WhenRoomIsPaid(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: false, cancellationToken);
+        CreateBookingCommand command = CreateUniqueBooking(room.Id);
+        BookingDto booking = await CreateBookingAsync(command, cancellationToken);
+        await Assert.That(await CountOutboxEmailsAsync(user, cancellationToken)).IsEqualTo(0);
 
-            PayForBookingCommand payCommand = new Faker<PayForBookingCommand>().Valid().WithBookingId(bookingDto!.Id).Generate();
-            using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
-            await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
-            PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
+        PayForBookingResponse payment = await StartPaymentAsync(booking, cancellationToken);
+        await Assert.That(await CountOutboxEmailsAsync(user, cancellationToken)).IsEqualTo(0);
 
-            int outboxCountBeforeWebhook = await thisApp.ExecuteDbContextAsync(async db =>
-                await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
-            await Assert.That(outboxCountBeforeWebhook).IsEqualTo(0);
+        //Act
+        SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", payment.ProviderPaymentId, cancellationToken);
 
-            SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", payment.ProviderPaymentId, cancellationToken);
-            await Assert.That(delivery.WebhookStatusCode).IsEqualTo(200);
-        }
-        else
-        {
-            int outboxCountAfterBooking = await thisApp.ExecuteDbContextAsync(async db =>
-                await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
-            await Assert.That(outboxCountAfterBooking).IsEqualTo(1);
-        }
-
-        string expectedSubject = $"Booking confirmed - {createCommand.Title}";
-        JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
-        string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
-        await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
-        await Assert.That(body).Contains(roomName);
-        await Assert.That(body).Contains(startTime.UtcDateTime.ToString("O"));
-        await Assert.That(body).Contains(endTime.UtcDateTime.ToString("O"));
-        await Assert.That(body).Contains(bookingDto!.Id.ToString());
+        //Assert
+        await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
+        await AssertConfirmationEmailAsync(user, command, room, booking, cancellationToken);
     }
 
     [Test]
     public async ValueTask BookingEmail_ShouldNotBeQueued_WhenPaymentFails(CancellationToken cancellationToken)
     {
+        //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken, min: 1, max: 1);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(item => item.Name).FirstAsync(cancellationToken);
-            room.IsFree = false;
-            await db.SaveChangesAsync(cancellationToken);
-            return room.Id;
-        });
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        BookingDto booking = await CreateBookingAsync(TestCommands.CreateBooking(roomId, StartTime, EndTime), cancellationToken);
+        PayForBookingResponse payment = await StartPaymentAsync(booking, cancellationToken);
 
-        BookingEntity booking = new Faker<BookingEntity>().Valid(roomId)
-            .WithBookingPeriod(new DateTimeOffset(2030, 4, 5, 10, 30, 0, TimeSpan.Zero), new DateTimeOffset(2030, 4, 5, 12, 0, 0, TimeSpan.Zero))
-            .Generate();
-        CreateBookingCommand createCommand = new(booking);
-        (HttpResponseMessage createResponse, BookingDto? bookingDto) = await thisApp.HttpClient.SendCreateBooking2(createCommand, cancellationToken);
-        using(createResponse)
-        {
-            await Assert.That(createResponse.IsSuccessStatusCode).IsTrue();
-            await Assert.That(bookingDto).IsNotNull();
-        }
-
-        PayForBookingCommand payCommand = new(bookingDto!.Id, 50m, "UAH");
-        using HttpResponseMessage paymentResponse = await thisApp.HttpClient.SendPayForBooking(payCommand, cancellationToken);
-        await Assert.That(paymentResponse.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Accepted);
-        PayForBookingResponse payment = (await paymentResponse.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
-
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("fail", payment.ProviderPaymentId, cancellationToken);
 
-        await Assert.That(delivery.WebhookStatusCode).IsEqualTo(200);
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            int outboxCount = await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken);
-            await Assert.That(outboxCount).IsEqualTo(0);
-            BookingEntity? savedBooking = await db.Bookings.SingleOrDefaultAsync(item => item.Id == bookingDto.Id, cancellationToken);
-            await Assert.That(savedBooking?.PaymentState).IsEqualTo(BookingPaymentState.PaymentFailed);
-        });
+        //Assert
+        await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
+        await Assert.That(await CountOutboxEmailsAsync(user, cancellationToken)).IsEqualTo(0);
+        BookingPaymentState state = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.Bookings.Where(item => item.Id == booking.Id).Select(item => item.PaymentState).SingleAsync(cancellationToken));
+        await Assert.That(state).IsEqualTo(BookingPaymentState.PaymentFailed);
     }
 
     [Test]
     public async ValueTask EmailOutbox_ShouldRemainPending_WhenDeliveryFails(CancellationToken cancellationToken)
     {
+        //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        string subject = $"Invalid recipient {Guid.NewGuid():N}";
         Guid emailId = await thisApp.ExecuteDbContextAsync(async db =>
         {
             EmailOutboxEntity email = new()
             {
                 Recipient = "not-an-email-address",
-                Subject = subject,
+                Subject = $"Invalid recipient {Guid.NewGuid():N}",
                 Body = "This message must fail validation before delivery.",
                 CreatedAt = DateTime.UtcNow,
                 NextAttemptAt = DateTime.UtcNow
@@ -146,13 +100,88 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
             return email.Id;
         });
 
+        //Act
         EmailOutboxEntity? failedEmail = await WaitForFailedDeliveryAsync(emailId, cancellationToken);
 
+        //Assert
         await Assert.That(failedEmail).IsNotNull();
         await Assert.That(failedEmail!.Attempts).IsGreaterThan(0);
         await Assert.That(failedEmail.SentAt).IsNull();
         await Assert.That(failedEmail.LastError).Contains("Email.DeliveryFailed");
         await Assert.That(failedEmail.NextAttemptAt).IsGreaterThan(DateTime.UtcNow);
+    }
+
+    /// <summary>A title no other message in Mailpit has, so the test finds its own email.</summary>
+    [Test]
+    public async ValueTask BookingEmail_ShouldBeSent_WhenTitleHasLineBreaks(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: true, cancellationToken);
+        string marker = Guid.NewGuid().ToString("N");
+        CreateBookingCommand command = TestCommands.CreateBooking(room.Id, StartTime, EndTime, title: $"Email test\r\n{marker}");
+
+        //Act
+        await CreateBookingAsync(command, cancellationToken);
+
+        //Assert
+        string expectedSubject = $"Booking confirmed - Email test {marker}";
+        JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
+        await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
+        await thisApp.WaitForOutboxDeliveredAsync(cancellationToken);
+        EmailOutboxEntity email = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.EmailOutbox.AsNoTracking().SingleAsync(item => item.Recipient == user.Email, cancellationToken));
+        await Assert.That(email.SentAt).IsNotNull();
+        await Assert.That(email.Attempts).IsEqualTo(0);
+        await Assert.That(email.LastError).IsNull();
+    }
+
+    private static CreateBookingCommand CreateUniqueBooking(Guid roomId)
+    {
+        return TestCommands.CreateBooking(roomId, StartTime, EndTime, title: $"Email test {Guid.NewGuid():N}");
+    }
+
+    private async ValueTask<BookingDto> CreateBookingAsync(CreateBookingCommand command, CancellationToken cancellationToken)
+    {
+        (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(command, cancellationToken);
+        using(message)
+        {
+            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+        await Assert.That(booking).IsNotNull();
+        return booking!;
+    }
+
+    private async ValueTask<PayForBookingResponse> StartPaymentAsync(BookingDto booking, CancellationToken cancellationToken)
+    {
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        return (await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
+    }
+
+    private async ValueTask<int> CountOutboxEmailsAsync(UserEntity user, CancellationToken cancellationToken)
+    {
+        return await thisApp.ExecuteDbContextAsync(async db =>
+            await db.EmailOutbox.CountAsync(item => item.Recipient == user.Email, cancellationToken));
+    }
+
+    private async ValueTask AssertConfirmationEmailAsync(
+        UserEntity user,
+        CreateBookingCommand command,
+        RoomEntity room,
+        BookingDto booking,
+        CancellationToken cancellationToken
+    )
+    {
+        string expectedSubject = $"Booking confirmed - {command.Title}";
+        JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
+        string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
+        await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
+        await Assert.That(body).Contains(room.Name);
+        await Assert.That(body).Contains(StartTime.UtcDateTime.ToString("O"));
+        await Assert.That(body).Contains(EndTime.UtcDateTime.ToString("O"));
+        await Assert.That(body).Contains(booking.Id.ToString());
     }
 
     private async ValueTask<EmailOutboxEntity?> WaitForFailedDeliveryAsync(Guid emailId, CancellationToken cancellationToken)
