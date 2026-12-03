@@ -7,7 +7,7 @@ namespace RoomBooking.WebAPI.Features.Email.Services;
 
 public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISupportEmailFactory
 {
-    public const string LatePaymentSubject = "Late booking payment";
+    public const string LatePaymentSubject = "Запізніла оплата бронювання";
     public const string SlotTakenPaymentSubject = "Booking payment for a taken period";
 
     public EmailOutboxEntity CreateLatePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient)
