@@ -1,0 +1,662 @@
+# RoomBooking WebAPI — специфікація поточної логіки
+
+> Документ описує поведінку **як вона реалізована в коді** станом на коміт `8427972` (master).
+> Це не бажана поведінка, а фактична. Місця, де фактична поведінка виглядає як помилка або прогалина, зібрані окремо в розділі [12. Виявлені прогалини та ризики](#12-виявлені-прогалини-та-ризики).
+
+---
+
+## Зміст
+
+1. [Архітектура і конвеєр запиту](#1-архітектура-і-конвеєр-запиту)
+2. [Модель даних](#2-модель-даних)
+3. [Формат помилок](#3-формат-помилок)
+4. [Автентифікація](#4-автентифікація)
+5. [Кімнати](#5-кімнати)
+6. [Бронювання](#6-бронювання)
+7. [Оплата](#7-оплата)
+8. [Webhook платіжного провайдера](#8-webhook-платіжного-провайдера)
+9. [Email outbox](#9-email-outbox)
+10. [Конфігурація і старт застосунку](#10-конфігурація-і-старт-застосунку)
+11. [Зведення інваріантів](#11-зведення-інваріантів)
+12. [Виявлені прогалини та ризики](#12-виявлені-прогалини-та-ризики)
+
+---
+
+## 1. Архітектура і конвеєр запиту
+
+- ASP.NET Core Minimal API + Mediator (source-generated, `Scoped`) + ErrorOr + FluentValidation + EF Core (SQL Server) + ASP.NET Identity.
+- Функціональність розбита на «фічі» (`FeatureProvider`), які реєструються в такому порядку: Serilog → Auth → EndpointExplorer → Rooms → Bookings → Payment → Email ([DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)).
+- Оркестрація — .NET Aspire (`RoomBooking.AppHost`): SQL Server, Mailpit (SMTP), WebAPI, PaymentSimulator.
+
+### Порядок обробки HTTP-запиту
+
+```
+HTTPS redirection
+→ Serilog request logging
+→ Authentication (JWT Bearer) → Authorization (RequireAuthorization на ендпоінті)
+→ Endpoint → IMediator.Send
+   → ValidationBehavior     (FluentValidation; помилки → 422)
+   → AuthorizedBehavior     (лише для IAuthorizedBehaviorMessage; підтягує UserEntity з БД; немає → 401)
+   → Handler
+→ ErrorOr → IResult (ToHttpResult)
+```
+
+Правила перетворення результату (`ErrorExtensions.ToHttpResult`):
+
+| Результат handler-а | HTTP |
+|---|---|
+| Успіх, тип значення `Unit` | `204 No Content` |
+| Успіх, інше значення | `200 OK` + JSON |
+| Помилка | `ProblemDetails` (див. розділ 3) |
+
+Винятки: `POST /api/bookings/pay` повертає `202 Accepted`, `GET .../calendar.ics` повертає файл.
+
+### Поточний час
+
+- Увесь API читає «зараз» лише з `TimeProvider`: у DI зареєстровано `TimeProvider.System` (`TryAddSingleton`, [DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)). `DateTime.UtcNow` / `DateTimeOffset.UtcNow` у коді API не використовуються.
+- `now` у цій специфікації — це `TimeProvider.GetUtcNow().UtcDateTime` (UTC). Кожен handler бере його **один раз** на початку і використовує для всіх перевірок запиту; окремо читається лише час завершення після виклику провайдера (`attempt.CompletedAt`).
+- Через `TimeProvider` працюють: створення, скасування, оплата бронювання та список активних бронювань (межі холду), webhook (`PaymentTime`, `CompletedAt`, `ReceivedAt`, прострочення холду) і перевірка свіжості його підпису, refresh-токени (видача `ExpiresAt` і перевірка при оновленні), `expires` access-токена при видачі (перевірку терміну дії при запиті виконує middleware JwtBearer), фабрики листів (`CreatedAt`, `NextAttemptAt`), `EmailOutboxWorker` (його `PeriodicTimer`, вибір листів і backoff), `DTSTAMP` у `.ics`.
+- Тести підміняють годинник на `FakeTimeProvider` (`RoomBooking.Testing.TestClock`) і перевіряють правила часу в точні моменти — наприклад, рівно в момент закінчення холду (`PendingPaymentExpireAt ≤ now` — холд уже прострочено).
+
+### AuthorizedBehavior
+
+- Бере `ClaimsPrincipal` з `HttpContext`, шукає користувача через `UserManager.GetUserAsync` (claim `sub` → NameIdentifier).
+- Якщо токен валідний, але користувача в БД немає → `401 Unauthorized`.
+- Знайдений `UserEntity` прикріплюється до повідомлення (`message.User`) через `ConditionalWeakTable`.
+
+---
+
+## 2. Модель даних
+
+### 2.1 Сутності
+
+**Room** (`Rooms`)
+
+| Поле | Тип | Обмеження |
+|---|---|---|
+| `Id` | Guid | PK, UUIDv7 |
+| `Name` | string | required, ≤ 100 |
+| `IsFree` | bool | required. `true` — бронювання не потребує оплати |
+
+Ціни у кімнати **немає**.
+
+**Booking** (`Bookings`)
+
+| Поле | Тип | Обмеження / зміст |
+|---|---|---|
+| `Id` | Guid | PK |
+| `Title` | string | required, ≤ 100 |
+| `StartTime`, `EndTime` | DateTimeOffset | required; при створенні нормалізуються в UTC |
+| `Cancelled` | bool | прапорець скасування (ортогональний до стану оплати) |
+| `PaymentState` | enum | `NotRequired=0`, `PendingPayment=1`, `PaymentSucceded=2`, `PaymentFailed=3` |
+| `PendingPaymentExpireAt` | DateTime (UTC) | кінець «холду». Для безкоштовних бронювань лишається `0001-01-01` |
+| `PaymentTime` | DateTime? | момент підтвердження оплати (час отримання webhook) |
+| `RoomId` | Guid | FK → Room, cascade delete, індекс |
+| `UserId` | Guid | FK → User, cascade delete |
+
+**PaymentAttempt** (`PaymentAttempts`)
+
+| Поле | Тип | Обмеження / зміст |
+|---|---|---|
+| `Id` | Guid | PK, UUIDv7. Використовується як `reference` і `Idempotency-Key` у провайдера |
+| `BookingId` | Guid | FK → Booking, cascade, індекс; **фільтрований unique index** `IX_PaymentAttempts_BookingId_Pending` (`WHERE [Status] = 0`) — не більше однієї `Pending`-спроби на бронювання |
+| `ProviderPaymentId` | string? | ≤ 100, **unique index** (NULL допускається до відповіді провайдера, а також після тайм-ауту провайдера — до відновлення спроби, див. 7.1) |
+| `Amount` | decimal(18,2) | required |
+| `Currency` | string | required, ≤ 3 |
+| `Status` | enum | `Pending=0`, `Succeeded=1`, `Failed=2` |
+| `CreatedAt`, `CompletedAt` | DateTime / DateTime? | |
+| `FailureReason` | string? | ≤ 1000 |
+| `RowVersion` | rowversion | **оптимістична конкурентність** |
+
+**PaymentWebhookEvent** (`PaymentWebhookEvents`)
+
+| Поле | Тип | Обмеження / зміст |
+|---|---|---|
+| `ProviderEventId` | string | **PK**, ≤ 100 — гарантія ідемпотентності webhook |
+| `PaymentAttemptId` | Guid | FK → PaymentAttempt, cascade, індекс |
+| `Type` | string | ≤ 50 (`payment.succeeded` / `payment.failed`) |
+| `Outcome` | enum | `Applied=0`, `Ignored=1` |
+| `ReceivedAt` | DateTime | |
+
+**EmailOutbox** (`EmailOutbox`)
+
+| Поле | Тип | Обмеження |
+|---|---|---|
+| `Id` | Guid | PK, UUIDv7 |
+| `Recipient` | string | ≤ 320 |
+| `Subject` | string | ≤ 998 |
+| `Body` | string | required |
+| `CreatedAt`, `NextAttemptAt` | DateTime | індекс `(SentAt, NextAttemptAt)` |
+| `SentAt` | DateTime? | `NULL` = ще не відправлено |
+| `Attempts` | int | кількість невдалих спроб |
+| `LastError` | string? | ≤ 4000 (обрізається) |
+
+**RefreshToken** (`RefreshTokens`)
+
+| Поле | Тип | Обмеження |
+|---|---|---|
+| `Id` | Guid | PK |
+| `Value` | string | ≤ 128, зберігається у відкритому вигляді, **без унікального індексу** |
+| `ExpiresAt` | DateTime | |
+| `UserId` | Guid | FK → User, cascade |
+
+**User / Role** — стандартні ASP.NET Identity (`IdentityUser<Guid>`, `IdentityRole<Guid>`). `UserName = Email`.
+
+### 2.2 Похідні поняття (обчислюються, не зберігаються)
+
+| Поняття | Визначення |
+|---|---|
+| **Холд прострочено** | `PaymentState ∈ {PendingPayment, PaymentFailed}` ∧ `PendingPaymentExpireAt ≤ now` |
+| **Активне бронювання** (займає слот) | `¬Cancelled` ∧ (`NotRequired` ∨ `PaymentSucceded` ∨ (`PendingPayment` ∧ `PendingPaymentExpireAt > now`)) |
+| **Перетин інтервалів** | `A.Start < B.End` ∧ `A.End > B.Start` (напіввідкриті інтервали `[Start, End)`; суміжні бронювання дозволені) |
+
+> Зверніть увагу: `PaymentFailed` **не входить** в «активне», навіть якщо холд ще не прострочений: невдала оплата звільняє період, і його може забронювати інший користувач. Тому повторна оплата і підтвердження success-ом перевіряють, що період не зайняв хтось інший (див. 7.1, 8.3).
+
+Визначення «активного бронювання» одне для створення бронювання, оплати і webhook-а: `BookingQueries.OccupyingPeriod` / `OccupyingPeriodOf` ([BookingQueries.cs](../RoomBooking.WebAPI/Features/Bookings/BookingQueries.cs)); `OccupyingPeriodOf` виключає саме бронювання, що перевіряється.
+
+### 2.3 Машина станів `Booking.PaymentState`
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotRequired: create (room.IsFree)
+    [*] --> PendingPayment: create (!room.IsFree)\nhold = now + 15 хв
+    PendingPayment --> PaymentFailed: провайдер не прийняв платіж (pay)\nабо webhook payment.failed
+    PaymentFailed --> PendingPayment: новий pay (холд не прострочено,\nперіод не зайнятий іншим)
+    PendingPayment --> PaymentSucceded: webhook payment.succeeded\n(¬Cancelled, холд не прострочено,\nперіод не зайнятий іншим)
+    PaymentFailed --> PaymentSucceded: webhook payment.succeeded\n(¬Cancelled, холд не прострочено,\nперіод не зайнятий іншим)
+    NotRequired --> [*]
+    PaymentSucceded --> [*]
+```
+
+- `Cancelled` — окремий прапорець, може стати `true` з `NotRequired`, `PaymentSucceded`, а також з `PendingPayment`/`PaymentFailed`, поки холд не прострочено. Повернення з `Cancelled = true` немає.
+- Холд **ніколи не продовжується** (нова спроба оплати не зсуває `PendingPaymentExpireAt`).
+- Тайм-аут провайдера (`Payment.ProviderTimeout`) стан бронювання **не змінює** — результат невідомий, бронювання лишається `PendingPayment`.
+- Бронювання ніколи не видаляються; прострочені холди лишаються в БД у стані `PendingPayment`/`PaymentFailed`.
+
+### 2.4 Машина станів `PaymentAttempt.Status`
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: pay (до виклику провайдера)
+    Pending --> Failed: провайдер відхилив створення\nабо webhook payment.failed
+    Pending --> Succeeded: webhook payment.succeeded
+    Failed --> Succeeded: webhook payment.succeeded
+    Succeeded --> [*]
+```
+
+- `Succeeded` — термінальний: повторний success → `Ignored`; failure після success → `Ignored`.
+- `Failed → Succeeded` дозволено (success «перемагає» failure).
+- Після тайм-ауту провайдера спроба лишається `Pending` без `ProviderPaymentId` (провайдер міг платіж прийняти) і відновлюється наступним pay з тим самим `Idempotency-Key` (див. 7.1).
+- Міграція `AddPendingPaymentAttemptIndex` перед створенням унікального індексу переводить зайві `Pending`-спроби одного бронювання (усі, крім найновішої) у `Failed` з `FailureReason = "Superseded by a newer pending attempt of the same booking."`; success для такої спроби webhook усе одно застосує (`Failed → Succeeded`).
+
+---
+
+## 3. Формат помилок
+
+Усі помилки — `application/problem+json` (RFC 7807). До кожного ProblemDetails додається розширення `instance: "<METHOD> <PATH>"`.
+
+### Мапінг типів ErrorOr → HTTP
+
+| ErrorType | HTTP |
+|---|---|
+| `Failure` | 400 |
+| `Validation` | 422 |
+| `Conflict` | 409 |
+| `NotFound` | 404 |
+| `Unauthorized` | 401 |
+| `Forbidden` | 403 |
+| інше | 500 |
+
+### Правила збору кількох помилок
+
+- **Усі помилки — Validation** → `HttpValidationProblemDetails`, статус 422, `errors` — словник `{ <ключ>: [<description>, …] }`:
+  - ключ — **ім'я поля** в JSON-нотації (camelCase, кожен сегмент вкладеного шляху: `email`, `period.startTime`). `ValidationBehavior` кладе ім'я властивості FluentValidation у metadata помилки (`PropertyName`);
+  - помилка без поля (напр. `Payment.WebhookPayloadInvalid` з handler-а) — ключ = `error.Code`;
+  - помилки з однаковим ключем групуються: під полем — усі його повідомлення в порядку правил. Кілька полів з однаковим кодом валідатора (порожні `email` і `password` → двічі `NotEmptyValidator`) дають окремі записи, а не 500.
+
+  Приклад (register з порожніми email і паролем):
+  ```json
+  { "status": 422, "errors": { "email": ["'Email' must not be empty.", "…"], "password": ["'Password' must not be empty.", "…"] } }
+  ```
+- **Інакше** → статус/title/detail беруться з першої помилки, решта кладуться в `extensions` під ключами `"0"`, `"1"`, … (кожна — вкладений ProblemDetails).
+- Порожній список помилок → `Error.Unexpected` → 500.
+
+### Каталог доменних кодів
+
+| Код | Тип → HTTP | Де виникає |
+|---|---|---|
+| `Auth.UserExists` | Conflict → 409 | register |
+| `Auth.UserNotFound` | NotFound → 404 | login |
+| `Auth.InvalidPassword` | Failure → 400 | login |
+| `Auth.UserLockedOut` / `Auth.UserNotAllowed` / `Auth.Requires2FA` | Failure → 400 | login (фактично не досяжні — lockout вимкнено, 2FA немає) |
+| Identity-коди (`DuplicateUserName`, `PasswordTooShort`…) | Failure → 400 | register |
+| `Room.NotFound` | NotFound → 404 | create booking, active bookings |
+| `Booking.NotFound` | NotFound → 404 | cancel, pay, calendar |
+| `Booking.AccessDenied` | Forbidden → 403 | cancel, pay, calendar |
+| `Booking.Overlaps` | Conflict → 409 | create booking |
+| `Booking.CannotBePaid` | Conflict → 409 | pay |
+| `Booking.SlotTaken` | Conflict → 409 | pay (період зайняв інший після невдалої оплати) |
+| `Booking.CannotBeCancelled` | Conflict → 409 | cancel |
+| `Booking.CannotBeDownloaded` | Conflict → 409 | calendar |
+| `Booking.UserEmailMissing`, `Booking.RoomMissing` | — | оголошені, **не використовуються** |
+| `Payment.InProgress` | Conflict → 409 | pay |
+| `Payment.ProviderUnavailable` | Failure → 400 | pay |
+| `Payment.ProviderTimeout` | Failure → 400 | pay (провайдер не відповів вчасно; повторіть запит, щоб відновити ту саму спробу) |
+| `Payment.NotFound` | NotFound → 404 | webhook |
+| `Payment.WebhookSignatureInvalid` | Unauthorized → 401 | webhook |
+| `Payment.WebhookPayloadInvalid` | Validation → 422 | webhook |
+| `Payment.ConcurrentUpdate` | Conflict → 409 | webhook |
+| `Email.SmtpNotConfigured`, `Email.DeliveryFailed` | — | лише внутрішньо, у `EmailOutbox.LastError` |
+
+> JSON-серіалізація enum-ів — **числами** (`JsonStringEnumConverter` не підключено).
+
+---
+
+## 4. Автентифікація
+
+### 4.1 Загальні правила
+
+- Схема — JWT Bearer, HMAC-SHA256, ключ/issuer/audience/термін — секція `Jwt` (`Issuer`, `Audience`, `Key`, `ExpireMinutes`; усі required, валідація на старті).
+- Валідуються issuer, audience, підпис, lifetime; **`ClockSkew = 0`**.
+- Claims access-токена: `sub` = UserId, `email`, ролі (`ClaimTypes.Role`). Ролей у системі зараз не призначається.
+- Refresh-токен: 128 символів base64 від 128 криптовипадкових байтів; термін — `RefreshToken:ExpireDays`.
+- Refresh-токен віддається **лише в cookie** `refresh-token`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/auth/refresh-token`, `Expires = ExpiresAt`.
+- Політика паролів (і Identity, і regex валідатора): мінімум 8 символів, щонайменше одна мала, одна велика літера, одна цифра; regex `^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z\d]{8,}$` — **дозволені лише латинські літери та цифри**, спецсимволи заборонені.
+- Email має бути унікальним (`RequireUniqueEmail`). Lockout при невдалих спробах **вимкнено**.
+
+### 4.2 `POST /api/auth/register` — анонімно
+
+Тіло: `{ "email": string, "password": string }`
+
+| Крок | Перевірка | Результат при порушенні |
+|---|---|---|
+| 1 | `email` не порожній, валідний email | 422 |
+| 2 | `password` не порожній, відповідає regex | 422 (`Password must contain at least 8 characters, …`) |
+| 3 | користувача з таким email ще немає | 409 `Auth.UserExists` |
+| 4 | `UserManager.CreateAsync` успішний | 400 з Identity-кодами |
+
+Успіх: `204 No Content`. Токени **не** видаються — треба окремо викликати login.
+
+### 4.3 `POST /api/auth/login` — анонімно
+
+Тіло: `{ "email", "password" }` (та сама валідація, що й у register — тобто пароль у неправильному форматі дає 422, а не 400).
+
+1. Користувача не знайдено → `404 Auth.UserNotFound` (повідомлення містить email).
+2. `CheckPasswordSignInAsync` (без lockout) неуспішний → `400` (`Auth.InvalidPassword` тощо).
+3. Створюється **новий** refresh-токен у БД (попередні токени користувача не чіпаються — кілька сесій паралельно).
+4. Генерується access-токен.
+5. Refresh-токен ставиться в cookie.
+
+Успіх `200`: `{ "user": { "email" }, "accessToken": string }`.
+
+### 4.4 `PUT /api/auth/refresh-token` — анонімно (за cookie)
+
+1. Немає cookie `refresh-token` → 401.
+2. Токен не знайдено в БД або `now > ExpiresAt` → 401.
+3. **Ротація**: старий токен видаляється (окремий `SaveChanges`), створюється новий + новий access-токен, cookie перезаписується.
+
+Успіх `200`: `{ "user": { "email" }, "accessToken" }`.
+
+Реюз уже використаного токена → 401 (його просто немає в БД); детекції крадіжки / відкликання всієї сім'ї токенів немає. Logout-ендпоінта немає. Прострочені токени з БД не прибираються.
+
+### 4.5 `POST /api/auth/generate-tokens` — **лише в середовищі `Testing`**, анонімно
+
+Приймає в тілі довільний `UserEntity`, видає для нього токени (refresh у тілі відповіді, не в cookie). Призначено для інтеграційних тестів.
+
+---
+
+## 5. Кімнати
+
+### `GET /api/rooms` — **анонімно**
+
+Повертає всі кімнати без фільтрів і пагінації: `[{ "id", "name", "isFree" }]`.
+
+Початкові дані (seed, якщо таблиця порожня): `Room 1` (безкоштовна), `Room 2`, `Room 3` (платні).
+
+Створення/редагування/видалення кімнат через API немає.
+
+---
+
+## 6. Бронювання
+
+Усі ендпоінти цього розділу вимагають JWT (`RequireAuthorization`) і проходять `AuthorizedBehavior`.
+
+### 6.1 `POST /api/bookings/new` — створити бронювання
+
+Тіло: `{ "title": string, "startTime": DateTimeOffset, "endTime": DateTimeOffset, "roomId": Guid }`
+
+**Валідація (422):**
+- `title` не порожній, ≤ 100 символів;
+- `startTime < endTime`.
+
+Не перевіряється: що початок у майбутньому, максимальна/мінімальна тривалість, кратність слотам, робочі години.
+
+**Логіка:**
+1. Кімнату не знайдено → `404 Room.NotFound`.
+2. `UserId` = поточний користувач.
+3. `PaymentState = room.IsFree ? NotRequired : PendingPayment`.
+4. Для `PendingPayment`: `PendingPaymentExpireAt = now + 15 хв` (константа в коді).
+5. `StartTime`/`EndTime` переводяться в UTC.
+6. Перевірка перетину з **активними** бронюваннями тієї ж кімнати (див. 2.2) → `409 Booking.Overlaps`.
+   Скасовані, прострочені холди та `PaymentFailed` слот **не займають**.
+7. Для безкоштовної кімнати в тій самій транзакції додається лист «Бронювання підтверджено» в outbox. Якщо в користувача немає email — `InvalidOperationException` → 500.
+8. `SaveChanges`.
+
+Успіх `200` (не 201): `BookingDto` = `{ "id", "title", "startTime", "endTime", "cancelled", "roomId", "userId" }`. Стан оплати та термін холду в DTO **не віддаються**.
+
+**Конкурентність:** перевірка перетину і вставка не захищені транзакцією з блокуванням / унікальним обмеженням — два паралельні запити на той самий слот можуть обидва пройти.
+
+### 6.2 `GET /api/bookings/active?roomId={guid}&day={yyyy-MM-dd}` — активні бронювання кімнати за день
+
+1. Кімнату не знайдено → `404 Room.NotFound`.
+2. День трактується як **UTC-доба** `[day 00:00Z, day+1 00:00Z)`; береться кожне активне бронювання, що перетинає цю добу.
+3. Результат — один масив, відсортований за `startTime`, поліморфний JSON із дискримінатором `$type`:
+   - власні бронювання поточного користувача → `{ "$type": "booking", id, title, startTime, endTime, cancelled, roomId, userId }`;
+   - чужі → `{ "$type": "bookingPeriod", startTime, endTime }` (без назви, id і власника — приватність).
+
+Відсутні/невалідні `roomId` чи `day` → помилка біндингу Minimal API (400, не ProblemDetails з доменним кодом).
+
+### 6.3 `PATCH /api/bookings/{id}` — скасувати бронювання
+
+1. Не знайдено → `404 Booking.NotFound`.
+2. Чуже → `403 Booking.AccessDenied`.
+3. Холд прострочено (`PendingPayment`/`PaymentFailed` ∧ `PendingPaymentExpireAt ≤ now`) → `409 Booking.CannotBeCancelled`.
+4. `Cancelled = true` → `204`.
+
+Особливості:
+- Повторне скасування вже скасованого — знову `204` (ідемпотентно).
+- Скасування **оплаченого** бронювання дозволене; повернення коштів, лист користувачу чи підтримці **не ініціюються**.
+- Скасування під час незавершеної спроби оплати дозволене; спроба лишається `Pending` (див. 8.4 — пізній success).
+- Скасування бронювання з минулого дозволене (перевірки часу немає).
+
+### 6.4 `GET /api/bookings/{id}/calendar.ics` — завантажити iCalendar
+
+1. Не знайдено → 404; чуже → 403.
+2. Скасоване (`Cancelled`) або неоплачене (`PaymentState ∉ {NotRequired, PaymentSucceded}`, тобто `PendingPayment` чи `PaymentFailed`) → `409 Booking.CannotBeDownloaded`. Як і для оплати й скасування, це «неможливо в поточному стані бронювання», а не помилка запиту.
+3. Відповідь: `text/calendar`, файл `booking-{id}.ics`, одна подія `VEVENT`: `UID = booking.Id`, `SUMMARY = title`, `LOCATION = room.Name`, `DTSTART/DTEND` в UTC, `DTSTAMP` (момент створення файлу) = `now` з `TimeProvider` (Ical.Net сам читав би системний годинник).
+
+---
+
+## 7. Оплата
+
+### 7.1 `POST /api/bookings/pay` — ініціювати оплату
+
+Тіло: `{ "bookingId": Guid, "price": decimal, "currency": string }`
+
+**Валідація (422):** `price ≥ 0`; `currency` не порожня і рівно 3 символи (без перевірки ISO-4217).
+
+> **Сума і валюта задаються клієнтом** — сервер не має ціни кімнати й ніяк не звіряє суму.
+
+**Логіка** (`now` — див. [«Поточний час»](#поточний-час)):
+
+| # | Перевірка / дія | Результат |
+|---|---|---|
+| 1 | бронювання існує | інакше `404 Booking.NotFound` |
+| 2 | належить користувачу | інакше `403 Booking.AccessDenied` |
+| 3 | `¬Cancelled` ∧ `PaymentState ∈ {PendingPayment, PaymentFailed}` ∧ холд не прострочено | інакше `409 Booking.CannotBePaid` |
+| 4 | період бронювання не зайнятий **іншим** активним бронюванням (`OccupyingPeriodOf`, див. 2.2) — після `PaymentFailed` його міг забронювати інший користувач | інакше `409 Booking.SlotTaken`, спроба не створюється |
+| 5 | шукається `Pending`-спроба бронювання: | |
+| 5a | є, і в неї вже є `ProviderPaymentId` — платіж зареєстровано у провайдера | `409 Payment.InProgress` |
+| 5b | є, але без `ProviderPaymentId` — попередній виклик провайдера завершився тайм-аутом, розривом з'єднання чи падінням процесу, або паралельний запит ще чекає відповіді | **відновлення**: крок 7 для цієї спроби (з її `Amount`/`Currency`, не з нового запиту) |
+| 5c | немає | крок 6 |
+| 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}`, `booking.PaymentState = PendingPayment`, **SaveChanges** (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Якщо паралельний запит (подвійне натискання) зберіг свою спробу першим — unique violation (SQL 2627/2601) на `IX_PaymentAttempts_BookingId_Pending`: контекст очищається, бронювання й `Pending`-спроба перечитуються, і запит продовжує зі **збереженою** спробою (5a/5b). Якщо її вже немає (провайдер відхилив) — `409 Payment.InProgress` | |
+| 7 | виклик провайдера `CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency)`; `attempt.Id` — `Idempotency-Key`, тож повтор для тієї ж спроби повертає той самий платіж провайдера | |
+| 8a | тайм-аут провайдера → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` |
+| 8b | інша помилка провайдера → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
+| 8c | успіх → `attempt.ProviderPaymentId = …`; SaveChanges | `202 Accepted` |
+| 9 | якщо SaveChanges кроку 8 ловить `DbUpdateConcurrencyException` (`RowVersion`: паралельний запит відновив ту саму спробу і зберіг першим) — спроба перечитується; той самий `ProviderPaymentId` → `202` з ним, інакше — помилка провайдера або `409 Payment.InProgress` | |
+
+Відповідь `202`: `{ "attemptId": Guid, "providerPaymentId": string, "status": 0 }` (`0 = Pending`). Остаточний результат приходить пізніше webhook-ом; клієнт **не має ендпоінта**, щоб дізнатися статус оплати/бронювання.
+
+**Паралельні та повторні запити** для одного бронювання:
+
+| Ситуація | Відповіді | Спроб у БД |
+|---|---|---|
+| Два запити одночасно (подвійне натискання) | `202` з тією самою спробою, або `202` + `409 Payment.InProgress`, якщо другий прийшов, коли платіж уже зареєстровано | 1 |
+| Повтор після `202` | `409 Payment.InProgress` | 1 |
+| Повтор після `400 Payment.ProviderTimeout` або обірваного з'єднання | `202` з **тією самою** спробою і тим самим `Idempotency-Key` | 1 |
+| Повтор після `400 Payment.ProviderUnavailable` або webhook `payment.failed` | нова спроба (`202`), якщо холд діє і період ніхто не зайняв | 2 |
+
+Збереження після виклику провайдера робиться з `CancellationToken.None`, щоб не втратити результат при розриві з'єднання. Сам виклик провайдера використовує токен запиту: якщо клієнт обірвав з'єднання, `OperationCanceledException` пробрасується, спроба лишається `Pending` без `ProviderPaymentId` і відновлюється наступним запитом (5b).
+
+### 7.2 Клієнт провайдера (Simulator)
+
+- Провайдер обирається `Payment:Provider` (зараз лише `Simulator`; невідоме значення → виняток на старті).
+- `POST {SimulatorBaseUrl}/payments`, тіло `{ "reference": attemptId, "amount", "currency" }`, заголовок `Idempotency-Key: attemptId`.
+- HTTP-клієнт проходить стандартний resilience-обробник Aspire ServiceDefaults (`AddStandardResilienceHandler`: повтори, тайм-аут спроби і загальний тайм-аут). Повтори відправляють той самий `Idempotency-Key`.
+- Не-2xx, відсутній `paymentId` у відповіді або `HttpRequestException` → `Payment.ProviderUnavailable`.
+- Тайм-аут — `TimeoutRejectedException` (resilience-обробник) або `OperationCanceledException`/`TaskCanceledException` (`HttpClient.Timeout`), коли токен запиту **не** скасовано → `Payment.ProviderTimeout`. Скасування токена запиту (клієнт обірвав з'єднання) не перехоплюється.
+- Помилка десеріалізації (`JsonException`) не перехоплюється → 500.
+
+---
+
+## 8. Webhook платіжного провайдера
+
+### `POST /api/payments/webhook` — анонімно, захищено підписом
+
+### 8.1 Перевірка підпису (до будь-якої десеріалізації)
+
+Тіло читається «як є» (сирі байти). Заголовки:
+- `X-Webhook-Timestamp` — unix-секунди (лише цифри);
+- `X-Webhook-Signature` — `sha256=<hex>`.
+
+Валідно, якщо одночасно:
+1. `Payment:WebhookSecret` не порожній (на старті вимагається ≥ 16 символів);
+2. timestamp парситься і не виходить за межі `DateTimeOffset`;
+3. `|now − timestamp| ≤ Payment:WebhookToleranceSeconds` (1…3600, за замовчуванням 300) — захист від replay;
+4. `HMACSHA256(secret, "{timestamp}.{body}") == hex(signature)` — порівняння за сталий час.
+
+Інакше → `401 Payment.WebhookSignatureInvalid`.
+
+### 8.2 Payload
+
+```json
+{ "eventId": "string", "paymentId": "string", "type": "payment.succeeded | payment.failed", "occurredAt": "DateTimeOffset" }
+```
+
+- Невалідний JSON / порожнє тіло → `422 Payment.WebhookPayloadInvalid`.
+- Валідація: `eventId` 1..100, `paymentId` 1..100, `type` ∈ {`payment.succeeded`, `payment.failed`} → інакше 422.
+- `occurredAt` приймається, але **ніде не використовується**; усі рішення базуються на часі отримання (`now`).
+
+### 8.3 Обробка
+
+```mermaid
+flowchart TD
+    A[event] --> B{eventId уже є в PaymentWebhookEvents?}
+    B -- так --> D1[200 Duplicate]
+    B -- ні --> C{attempt з ProviderPaymentId = paymentId?}
+    C -- ні --> E[404 Payment.NotFound]
+    C -- так --> F{type}
+    F -- succeeded --> S{attempt.Status == Succeeded?}
+    S -- так --> I[Ignored]
+    S -- ні --> S2[attempt = Succeeded, CompletedAt=now, FailureReason=null]
+    S2 --> S3{CanConfirm: ¬Cancelled ∧ state∈Pending/Failed ∧ холд не прострочено}
+    S3 -- так --> T{період зайнятий іншим активним бронюванням?}
+    T -- ні --> S4[booking = PaymentSucceded, PaymentTime=now, лист користувачу] --> AP[Applied]
+    T -- так --> T2[booking не змінюється; лист підтримці 'Оплата бронювання за зайнятий період' якщо адресу налаштовано] --> AP
+    S3 -- ні --> S5{холд прострочено?}
+    S5 -- так --> S6[лист підтримці 'Запізніла оплата бронювання' якщо адресу налаштовано] --> AP
+    S5 -- ні --> S7[лише warning у лог] --> AP
+    F -- failed --> X{attempt.Status == Pending?}
+    X -- ні --> I
+    X -- так --> X2[attempt = Failed, 'Declined by the payment provider.']
+    X2 --> X3{¬Cancelled ∧ booking = PendingPayment?}
+    X3 -- так --> X4[booking = PaymentFailed] --> AP
+    X3 -- ні --> AP
+    AP --> R[запис PaymentWebhookEvent + SaveChanges в одній транзакції]
+    I --> R
+```
+
+Результат `200`: `{ "eventId", "outcome": 0|1|2 }` (`Applied`, `Ignored`, `Duplicate`).
+
+### 8.4 Гарантії та граничні випадки
+
+| Ситуація | Поведінка |
+|---|---|
+| Повтор того ж `eventId` | `Duplicate`, нічого не змінюється |
+| Паралельна доставка того ж `eventId` | одна виграє; програвша ловить unique violation (SQL 2627/2601) → `Duplicate`, нічого з неї не зберігається |
+| Паралельні **різні** події однієї спроби | `RowVersion` спроби → `DbUpdateConcurrencyException` → `409 Payment.ConcurrentUpdate`; провайдер має повторити |
+| Невідомий `paymentId` (у т.ч. webhook прийшов раніше, ніж збережено `ProviderPaymentId`, або спроба чекає відновлення після тайм-ауту провайдера) | `404`, подія **не** записується → провайдер може повторити; після відновлення спроби (7.1, 5b) платіж знаходиться |
+| Повторний success тієї ж спроби (інший eventId) | `Ignored` — другого підтвердження/листа немає |
+| Failure після success | `Ignored` |
+| Success після failure тієї ж спроби | спроба → `Succeeded`; бронювання підтверджується, якщо `CanConfirm` |
+| Success після прострочення холду | спроба `Succeeded`, бронювання **не** підтверджується, лист у підтримку «Запізніла оплата бронювання» (якщо `Email:Support:Address` задано), outcome `Applied` |
+| Success, коли період уже зайняв інший (оплата A впала → B забронював → повторна оплата A, або B забронював, поки повторна оплата A чекала результату) | спроба `Succeeded`, бронювання **не** підтверджується (лишається `PendingPayment`/`PaymentFailed`), лист у підтримку «Оплата бронювання за зайнятий період» для повернення коштів (якщо адресу задано), outcome `Applied` |
+| Success для скасованого бронювання (холд ще діє) або вже оплаченого іншою спробою | спроба `Succeeded`, бронювання не змінюється, **лише warning у лог** (листа підтримці немає) |
+| Failure, коли бронювання вже не `PendingPayment` або скасоване | спроба `Failed`, стан бронювання не змінюється |
+| Підтверджено, але немає email користувача чи кімнати | бронювання підтверджується, лист не створюється, warning |
+
+Лист підтримці і лист користувачу додаються в outbox **в тій же транзакції**, що й запис події — тому дубль події не може створити дубль листа.
+
+---
+
+## 9. Email outbox
+
+### 9.1 Які листи створюються
+
+| Подія | Отримувач | Тема |
+|---|---|---|
+| Створено бронювання безкоштовної кімнати | користувач | `Бронювання підтверджено - {title}` |
+| Webhook success підтвердив бронювання | користувач | `Бронювання підтверджено - {title}` |
+| Success прийшов після прострочення холду | `Email:Support:Address` | `Запізніла оплата бронювання` (тема з тікета RB-06) |
+| Success прийшов, коли період зайняв інший | `Email:Support:Address` | `Оплата бронювання за зайнятий період` |
+
+- Усі листи — **українською** (теми й тіла); назви кімнати й бронювання вставляються як є.
+- Лист користувачу: «Ваше бронювання підтверджено.», далі рядки `Кімната:`, `Період бронювання (UTC): {start} - {end}`, `ID бронювання:`.
+- Обидва листи підтримці починаються з пояснення, що оплату підтверджено, але бронювання не підтверджено і потрібно повернути кошти (через завершення часу утримання або через те, що інше бронювання зайняло ту саму кімнату й період), далі рядки `ID бронювання:`, `ID спроби оплати:`, `ID платежу в провайдера:`, `Підтвердження отримано (UTC):`.
+- Тема листа — один рядок: кожен перенос рядка в `title` (`\r\n`, `\r`, `\n`) замінюється **одним пробілом** (пробіли не схлопуються). Тіло листа не змінюється. Інакше `MailMessage` відкидає тему (`ArgumentException` → `Email.DeliveryFailed`) і лист вічно повторюється в outbox.
+- Тіло — plain text; час — UTC у форматі ISO-8601 (`O`).
+
+### 9.2 Воркер (`EmailOutboxWorker`, `BackgroundService`)
+
+- Тік кожні **2 с**; за тік обробляє **рівно один** лист: найстаріший за `CreatedAt` серед `SentAt IS NULL ∧ NextAttemptAt ≤ now`.
+- Якщо SMTP не налаштований (`Host` або `From` порожні) — воркер нічого не робить, листи накопичуються.
+- Успіх → `SentAt = now`, `LastError = null`.
+- Невдача → `Attempts++`, `LastError` (обрізано до 4000), `NextAttemptAt = now + min(300, 2^min(Attempts, 8))` с — експоненційний backoff 2, 4, 8, …, 256, далі 300 с.
+- **Ліміту спроб немає** — лист повторюється вічно.
+- Будь-який виняток ітерації ловиться й логується (щоб не впасти весь хост); `DbUpdateConcurrencyException` → warning.
+- Семантика доставки — **at-least-once**: якщо лист відправлено, а `SaveChanges` впав, лист буде відправлено повторно. Між кількома інстансами API блокування/claim немає — можливі дублікати.
+
+### 9.3 SMTP
+
+`Email:Smtp`: `Host`, `Port` (25), `From`, `Username`, `Password`, `EnableSsl`. Якщо є connection string `mailpit` — `Host`/`Port` беруться з нього (схема має бути `smtp`, інакше виняток на старті). Тема і тіло кодуються в UTF-8 (`SubjectEncoding`, `BodyEncoding`) — для кириличних тем і назв бронювань. Помилки SMTP/формату адреси/IO перетворюються на `Email.DeliveryFailed`.
+
+---
+
+## 10. Конфігурація і старт застосунку
+
+### Секції конфігурації
+
+| Секція | Ключі | Валідація |
+|---|---|---|
+| `Jwt` | `Issuer`, `Audience`, `Key`, `ExpireMinutes` | required, на старті |
+| `RefreshToken` | `ExpireDays` | required, на старті |
+| `Payment` | `Provider` (`Simulator`), `WebhookSecret` (≥16), `WebhookToleranceSeconds` (1..3600, def 300), `SimulatorBaseUrl` | DataAnnotations, на старті |
+| `Email:Smtp` | див. 9.3 | без валідації (непрацюючий SMTP = листи не йдуть) |
+| `Email:Support` | `Address` | формат email, на старті; порожнє допустимо |
+| ConnectionStrings | `appdb` (SQL Server), `mailpit` | |
+
+Джерела: appsettings, user secrets, змінні середовища від Aspire AppHost (`Payment__WebhookSecret` генерується AppHost-ом, ≥32 символи, і передається і в API, і в симулятор).
+
+### Послідовність старту
+
+1. Реєстрація сервісів фіч.
+2. `Database.Migrate()` — автоматичне застосування міграцій.
+3. Seed кімнат, якщо таблиця порожня.
+4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
+5. Aspire default endpoints (health тощо) + ендпоінти фіч.
+
+### Зведення ендпоінтів
+
+| Метод | Шлях | Auth | Успіх |
+|---|---|---|---|
+| POST | `/api/auth/register` | — | 204 |
+| POST | `/api/auth/login` | — | 200 + cookie |
+| PUT | `/api/auth/refresh-token` | cookie | 200 + cookie |
+| POST | `/api/auth/generate-tokens` | — (лише `Testing`) | 200 |
+| GET | `/api/rooms` | — | 200 |
+| GET | `/api/bookings/active?roomId&day` | JWT | 200 |
+| POST | `/api/bookings/new` | JWT | 200 |
+| PATCH | `/api/bookings/{id}` | JWT | 204 |
+| POST | `/api/bookings/pay` | JWT | 202 |
+| GET | `/api/bookings/{id}/calendar.ics` | JWT | 200 file |
+| POST | `/api/payments/webhook` | HMAC-підпис | 200 |
+
+---
+
+## 11. Зведення інваріантів
+
+Позначки: ✅ — гарантовано кодом/БД; ⚠️ — підтримується лише логікою застосунку і може бути порушено (див. розділ 12).
+
+**Бронювання**
+1. ✅ `StartTime < EndTime` (валідатор при створенні).
+2. ✅ `Title` непорожній, ≤ 100.
+3. ✅ `StartTime`/`EndTime` зберігаються в UTC.
+4. ✅ Безкоштовна кімната ⇒ `PaymentState = NotRequired` назавжди; платна ⇒ стартує з `PendingPayment` і холдом 15 хв.
+5. ✅ Холд не продовжується.
+6. ✅ `Cancelled` монотонний (false → true).
+7. ⚠️ Для однієї кімнати немає двох **активних** бронювань, що перетинаються. Створення, повторна оплата і підтвердження success-ом перевіряють перетин за одним визначенням (`BookingQueries`), але без блокування в БД.
+8. ✅ `PaymentSucceded` встановлюється лише webhook-ом success для нескасованого бронювання з непростроченим холдом, період якого не зайнятий іншим активним бронюванням.
+9. ✅ `PaymentTime ≠ null` ⇔ бронювання підтверджене webhook-ом.
+10. ✅ Чужі бронювання видно лише як інтервал часу.
+11. ✅ Всі операції над конкретним бронюванням (cancel / pay / calendar) — лише власник.
+12. ✅ Календар доступний лише для нескасованих `NotRequired` / `PaymentSucceded`.
+
+**Оплата**
+13. ✅ Для бронювання не більше однієї спроби у статусі `Pending` (фільтрований unique index); паралельні pay-запити створюють одну спробу.
+14. ✅ Кожна спроба записується в БД до звернення до провайдера; `attempt.Id` — idempotency key. Після тайм-ауту чи обриву спроба відновлюється з тим самим ключем, нова не створюється.
+15. ✅ `ProviderPaymentId` унікальний.
+16. ✅ `Succeeded` — термінальний статус спроби; failure ніколи не перекриває success.
+17. ✅ Кожен `eventId` обробляється не більше одного разу (PK).
+18. ✅ Зміни стану спроби, бронювання, лист і запис події — атомарні (одна транзакція `SaveChanges`).
+19. ✅ Webhook без валідного підпису і свіжого timestamp не змінює стан.
+20. ✅ Success після прострочення холду або для періоду, який зайняв інший, не підтверджує бронювання і (за наявності адреси) створює рівно один лист підтримці.
+
+**Email**
+21. ✅ Лист потрапляє в outbox у тій же транзакції, що й бізнес-зміна (transactional outbox).
+22. ⚠️ Кожен лист доставляється хоча б раз (поки SMTP налаштовано); дублікати можливі.
+23. ✅ Тема листа — один рядок (переноси в `title` замінюються пробілами), тому назва бронювання не блокує доставку.
+
+**Auth**
+24. ✅ Email користувача унікальний.
+25. ✅ Refresh-токен одноразовий (ротація при кожному використанні).
+26. ✅ Access-токен без допуску по часу (`ClockSkew = 0`).
+
+**API**
+27. ✅ Помилки валідації завжди дають 422 з окремим записом для кожного поля, навіть якщо кілька полів мають однаковий код валідатора.
+
+---
+
+## 12. Виявлені прогалини та ризики
+
+Знайдено під час аналізу коду; не перевірялось запуском. Відсортовано приблизно за серйозністю.
+
+### Коректність
+
+1. **Сума оплати задається клієнтом** (`price ≥ 0`, у т.ч. `0`). Немає ціни кімнати й звірки суми.
+2. **Гонки на перетин без блокування в БД.** Перевірка перетину і вставка при створенні бронювання не захищені блокуванням чи обмеженням — два паралельні запити на той самий слот можуть обидва пройти. Та сама вузька гонка лишається між success-webhook-ом повторної оплати і створенням іншого бронювання на той самий період в ту саму мить.
+3. **Спроба, яку не відновили.** Після тайм-ауту провайдера чи обриву з'єднання спроба лишається `Pending` без `ProviderPaymentId`, доки користувач не повторить оплату. Якщо провайдер платіж таки прийняв, а повтору немає, його webhook отримує `404` і зрештою перестане повторюватися — гроші списано, а в системі цього не видно. Фонового відновлення чи звірки з провайдером немає.
+4. **Success для скасованого бронювання без листа підтримці.** Якщо бронювання скасоване, поки холд ще діяв, або вже оплачене іншою спробою — гроші списано, але сигнал лише в лог. (Для прострочених холдів і зайнятих періодів лист підтримці створюється.)
+5. **Скасування оплаченого бронювання** не ініціює повернення і нікого не сповіщає.
+6. **Час отримання замість `occurredAt`.** Платіж, успішний у провайдера до кінця холду, але доставлений після (затримка/ретраї webhook), трактується як пізній.
+7. **Безкоштовне бронювання користувача без email** → `InvalidOperationException` → 500 (при цьому `Booking.UserEmailMissing` оголошено, але не використано).
+8. **Листи, які вже застрягли в outbox** з переносом рядка в темі (створені до виправлення), самі не відправляться — потрібне разове оновлення даних.
+
+### Безпека
+
+9. **Енумерація користувачів**: login повертає 404 `Auth.UserNotFound` з email, а для існуючого — 400 `InvalidPassword`.
+10. **Lockout вимкнено** (`lockoutOnFailure: false`) — немає захисту від перебору паролів; rate limiting теж немає.
+11. Refresh-токени зберігаються у відкритому вигляді, без унікального індексу на `Value`; немає logout/відкликання, прострочені не чистяться.
+12. Політика паролів забороняє спецсимволи (regex `[A-Za-z\d]{8,}`), що послаблює паролі й дивує користувачів.
+13. `GET /api/rooms` анонімний (можливо, навмисно).
+
+### Узгодженість / дрібниці
+
+14. Константа холду 15 хв захардкоджена.
+15. `Payment.ProviderUnavailable` і `Payment.ProviderTimeout` мапляться на 400, хоча це помилки залежності (502/503/504 точніше).
+16. Створення бронювання повертає 200 замість 201.
+17. Enum-и в JSON — числа (`status: 0`, `outcome: 1`) — неочевидно для клієнтів.
+18. Немає ендпоінтів «мої бронювання» і «статус оплати/бронювання» — після `202` клієнт не може дізнатися результат, крім як через `GET /active` (де `PaymentFailed` просто зникне).
+19. `BookingDto.cancelled` у `/active` завжди `false` (скасовані відфільтровані).
+20. Outbox: один лист за 2 с (~30/хв), без ліміту спроб, без claim-блокування для кількох інстансів.
+21. Невикористані коди помилок: `Booking.UserEmailMissing`, `Booking.RoomMissing`; недосяжні: `Auth.UserLockedOut`, `Auth.Requires2FA`.
