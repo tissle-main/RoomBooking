@@ -30,10 +30,10 @@ public sealed class BookingEmailFactoryTests
 
         //Assert
         await Assert.That(email.Recipient).IsEqualTo(Recipient);
-        await Assert.That(email.Subject).IsEqualTo("Booking confirmed - Planning");
-        await Assert.That(email.Body).Contains("Room: Room 1");
-        await Assert.That(email.Body).Contains("Booking period (UTC): 2030-01-01T10:00:00.0000000Z - 2030-01-01T11:00:00.0000000Z");
-        await Assert.That(email.Body).Contains($"Booking ID: {BookingId}");
+        await Assert.That(email.Subject).IsEqualTo("Бронювання підтверджено - Planning");
+        await Assert.That(email.Body).Contains("Кімната: Room 1");
+        await Assert.That(email.Body).Contains("Період бронювання (UTC): 2030-01-01T10:00:00.0000000Z - 2030-01-01T11:00:00.0000000Z");
+        await Assert.That(email.Body).Contains($"ID бронювання: {BookingId}");
         await Assert.That(email.CreatedAt).IsEqualTo(clock.UtcNow());
         await Assert.That(email.NextAttemptAt).IsEqualTo(clock.UtcNow());
         await Assert.That(email.SentAt).IsNull();
@@ -55,7 +55,7 @@ public sealed class BookingEmailFactoryTests
         EmailOutboxEntity email = factory.Create(booking, new RoomEntity { Name = "Room 1" }, Recipient);
 
         //Assert
-        await Assert.That(email.Subject).IsEqualTo("Booking confirmed - Planning meeting");
+        await Assert.That(email.Subject).IsEqualTo("Бронювання підтверджено - Planning meeting");
     }
 
     [Test]
@@ -70,7 +70,7 @@ public sealed class BookingEmailFactoryTests
         EmailOutboxEntity email = factory.Create(booking, new RoomEntity { Name = "Room 1" }, Recipient);
 
         //Assert
-        await Assert.That(email.Subject).IsEqualTo("Booking confirmed - A  B ");
+        await Assert.That(email.Subject).IsEqualTo("Бронювання підтверджено - A  B ");
     }
 
     [Test]
@@ -85,6 +85,6 @@ public sealed class BookingEmailFactoryTests
         EmailOutboxEntity email = factory.Create(booking, new RoomEntity { Name = "Room 1" }, Recipient);
 
         //Assert
-        await Assert.That(email.Body).Contains("Booking period (UTC): 2030-01-01T10:00:00.0000000Z - 2030-01-01T11:00:00.0000000Z");
+        await Assert.That(email.Body).Contains("Період бронювання (UTC): 2030-01-01T10:00:00.0000000Z - 2030-01-01T11:00:00.0000000Z");
     }
 }

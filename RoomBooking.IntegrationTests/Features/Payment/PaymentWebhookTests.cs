@@ -259,10 +259,10 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
         string expectedReceivedAt = DateTime.SpecifyKind(receivedAt, DateTimeKind.Utc).ToString("O");
         JsonElement message = await thisApp.WaitForEmailAsync(SupportAddress, SupportEmailFactory.LatePaymentSubject, cancellationToken, started.BookingId.ToString());
         string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
-        await Assert.That(body).Contains($"Booking ID: {started.BookingId}");
-        await Assert.That(body).Contains($"Payment attempt ID: {attemptId}");
-        await Assert.That(body).Contains($"Provider payment ID: {started.Payment.ProviderPaymentId}");
-        await Assert.That(body).Contains($"Confirmation received at (UTC): {expectedReceivedAt}");
+        await Assert.That(body).Contains($"ID бронювання: {started.BookingId}");
+        await Assert.That(body).Contains($"ID спроби оплати: {attemptId}");
+        await Assert.That(body).Contains($"ID платежу в провайдера: {started.Payment.ProviderPaymentId}");
+        await Assert.That(body).Contains($"Підтвердження отримано (UTC): {expectedReceivedAt}");
     }
 
     /// <summary>The first payment failed, another user took the period, and then a retried payment of the first booking succeeded.</summary>
@@ -294,7 +294,7 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
         await Assert.That(state.SupportOutboxCount).IsEqualTo(1);
         JsonElement message = await thisApp.WaitForEmailAsync(SupportAddress, SupportEmailFactory.SlotTakenPaymentSubject, cancellationToken, started.BookingId.ToString());
         string body = await thisApp.GetEmailTextAsync(message, cancellationToken);
-        await Assert.That(body).Contains($"Provider payment ID: {started.Payment.ProviderPaymentId}");
+        await Assert.That(body).Contains($"ID платежу в провайдера: {started.Payment.ProviderPaymentId}");
     }
 
     [Test]
