@@ -1,11 +1,12 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.Data.Entities.Rooms;
 
 namespace RoomBooking.WebAPI.Features.Email.Services;
 
-public sealed class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookingEmailFactory
+public sealed partial class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookingEmailFactory
 {
     public EmailOutboxEntity Create(BookingEntity booking, RoomEntity room, string recipient)
     {
@@ -15,7 +16,7 @@ public sealed class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookin
         return new EmailOutboxEntity
         {
             Recipient = recipient,
-            Subject = $"Booking confirmed - {booking.Title}",
+            Subject = $"Booking confirmed - {ToSingleLine(booking.Title)}",
             Body = $"Your booking has been confirmed.{Environment.NewLine}{Environment.NewLine}"
                    + $"Room: {room.Name}{Environment.NewLine}"
                    + $"Booking period (UTC): {startTime} - {endTime}{Environment.NewLine}"
@@ -24,4 +25,16 @@ public sealed class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookin
             NextAttemptAt = now
         };
     }
+
+    /// <summary>
+    /// A mail subject cannot contain line breaks: <see cref="System.Net.Mail.MailMessage"/> rejects it, and the email would
+    /// stay in the outbox retrying forever. Each line break (CRLF, CR or LF) becomes one space.
+    /// </summary>
+    private static string ToSingleLine(string text)
+    {
+        return LineBreak().Replace(text, " ");
+    }
+
+    [GeneratedRegex(@"\r\n|\r|\n")]
+    private static partial Regex LineBreak();
 }

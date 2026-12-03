@@ -112,6 +112,31 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     }
 
     /// <summary>A title no other message in Mailpit has, so the test finds its own email.</summary>
+    [Test]
+    public async ValueTask BookingEmail_ShouldBeSent_WhenTitleHasLineBreaks(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: true, cancellationToken);
+        string marker = Guid.NewGuid().ToString("N");
+        CreateBookingCommand command = TestCommands.CreateBooking(room.Id, StartTime, EndTime, title: $"Email test\r\n{marker}");
+
+        //Act
+        await CreateBookingAsync(command, cancellationToken);
+
+        //Assert
+        string expectedSubject = $"Booking confirmed - Email test {marker}";
+        JsonElement message = await thisApp.WaitForEmailAsync(user.Email!, expectedSubject, cancellationToken);
+        await Assert.That(message.GetProperty("Subject").GetString()).IsEqualTo(expectedSubject);
+        await thisApp.WaitForOutboxDeliveredAsync(cancellationToken);
+        EmailOutboxEntity email = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.EmailOutbox.AsNoTracking().SingleAsync(item => item.Recipient == user.Email, cancellationToken));
+        await Assert.That(email.SentAt).IsNotNull();
+        await Assert.That(email.Attempts).IsEqualTo(0);
+        await Assert.That(email.LastError).IsNull();
+    }
+
     private static CreateBookingCommand CreateUniqueBooking(Guid roomId)
     {
         return TestCommands.CreateBooking(roomId, StartTime, EndTime, title: $"Email test {Guid.NewGuid():N}");
