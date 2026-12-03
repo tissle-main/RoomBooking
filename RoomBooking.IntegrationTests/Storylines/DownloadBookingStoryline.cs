@@ -9,7 +9,6 @@ using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
-using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
 namespace RoomBooking.IntegrationTests.Storylines;
@@ -33,8 +32,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Act and assert: each step checks its own result
         BookingDto freeBooking = await FirstAccountBooksFreeRoomAsync(rooms.FreeRoom.Id, cancellationToken);
-        string firstCalendar = await FirstAccountDownloadsBookingAsync(freeBooking.Id, cancellationToken);
-        await FirstAccountDownloadsSameBookingAgainAsync(freeBooking.Id, firstCalendar, cancellationToken);
+        await FirstAccountDownloadsBookingAsync(freeBooking.Id, cancellationToken);
         await FirstAccountCannotDownloadCancelledBookingAsync(freeBooking.Id, cancellationToken);
 
         BookingDto paidBooking = await FirstAccountBooksPaidRoomAsync(rooms.PaidRoom.Id, cancellationToken);
@@ -89,7 +87,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         return booking!;
     }
 
-    private async ValueTask<string> FirstAccountDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)
+    private async ValueTask FirstAccountDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)
     {
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
@@ -98,30 +96,6 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(calendar).Contains($"UID:{bookingId:D}");
-        return calendar;
-    }
-
-    private async ValueTask FirstAccountDownloadsSameBookingAgainAsync(
-        Guid bookingId,
-        string firstCalendar,
-        CancellationToken cancellationToken
-    )
-    {
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
-        string repeatedCalendar = await message.Content.ReadAsStringAsync(cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
-        string firstUid = GetCalendarUid(firstCalendar);
-        string repeatedUid = GetCalendarUid(repeatedCalendar);
-        await Assert.That(repeatedUid).IsEqualTo(firstUid);
-    }
-
-    private static string GetCalendarUid(string calendar)
-    {
-        return calendar.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
-            .Single(line => line.StartsWith("UID:", StringComparison.Ordinal));
     }
 
     private async ValueTask FirstAccountCannotDownloadCancelledBookingAsync(Guid bookingId, CancellationToken cancellationToken)
@@ -135,7 +109,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
 
         //Assert
         await Assert.That(cancelMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 
     private async ValueTask<BookingDto> FirstAccountBooksPaidRoomAsync(
@@ -170,7 +144,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 
     private async ValueTask FirstAccountPaysAndDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)

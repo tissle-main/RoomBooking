@@ -30,7 +30,7 @@ public static class DownloadBookingCalendarEndpoint
         RouteHandlerBuilder builder = app.MapGet(UrlPath, DownloadBookingCalendar);
         builder.WithName(nameof(DownloadBookingCalendar));
         builder.Produces(StatusCodes.Status200OK, contentType: "text/calendar");
-        builder.ProducesProblem(StatusCodes.Status400BadRequest);
+        builder.ProducesProblem(StatusCodes.Status409Conflict);
         builder.ProducesProblem(StatusCodes.Status403Forbidden);
         builder.ProducesProblem(StatusCodes.Status404NotFound);
         builder.AddAuthorizedBehaviorProductionProblems();

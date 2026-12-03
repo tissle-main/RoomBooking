@@ -47,6 +47,24 @@ public sealed class BookingCalendarServiceTests
     }
 
     [Test]
+    public async ValueTask CreateCalendar_ShouldWritePeriodInUtc_WhenBookingHasAnotherOffset()
+    {
+        //Arrange
+        BookingCalendarService service = new(TestClock.Create());
+        TimeSpan kyiv = TimeSpan.FromHours(2);
+        BookingEntity booking = CreateBooking();
+        booking.StartTime = new DateTimeOffset(2030, 1, 1, 12, 0, 0, kyiv);
+        booking.EndTime = new DateTimeOffset(2030, 1, 1, 13, 30, 0, kyiv);
+
+        //Act
+        string calendar = service.CreateCalendar(booking);
+
+        //Assert
+        await Assert.That(calendar).Contains("DTSTART:20300101T100000Z");
+        await Assert.That(calendar).Contains("DTEND:20300101T113000Z");
+    }
+
+    [Test]
     public async ValueTask CreateCalendar_ShouldStampCalendarWithCurrentTime()
     {
         //Arrange

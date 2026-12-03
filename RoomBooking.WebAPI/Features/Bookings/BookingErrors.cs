@@ -35,7 +35,7 @@ public static class BookingErrors
     }
     public static Error BookingCannotBeDownloaded(Guid bookingId)
     {
-        return Error.Failure(BookingCannotBeDownloadedErrorCode, $"Booking '{bookingId}' is cancelled or is not paid.");
+        return Error.Conflict(BookingCannotBeDownloadedErrorCode, $"Booking '{bookingId}' is cancelled or is not paid.");
     }
     public static Error BookingUserEmailMissing(Guid userId)
     {

@@ -1,12 +1,9 @@
 using System.Net;
 using RoomBooking.Testing;
-using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.IntegrationTests.Seeders;
-using RoomBooking.WebAPI.Features.Bookings.DownloadBookingCalendar;
-using RoomBooking.WebAPI.Features.Bookings.Dtos;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
@@ -120,6 +117,6 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 }
