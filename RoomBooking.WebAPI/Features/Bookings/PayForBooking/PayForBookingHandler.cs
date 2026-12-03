@@ -36,6 +36,12 @@ public sealed class PayForBookingHandler(
         {
             return BookingErrors.BookingCannotBePaid(command.BookingId);
         }
+        //A failed payment releases the period, so another booking may have taken it before this retry.
+        bool isSlotTaken = await thisDbContext.Bookings.AsNoTracking().OccupyingPeriodOf(booking, now).AnyAsync(cancellationToken);
+        if(isSlotTaken)
+        {
+            return BookingErrors.BookingSlotTaken(command.BookingId);
+        }
         bool hasPendingAttempt = await thisDbContext.PaymentAttempts.AnyAsync(
             a => a.BookingId == booking.Id && a.Status == PaymentAttemptStatus.Pending,
             cancellationToken

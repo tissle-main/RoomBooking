@@ -8,4 +8,7 @@ public interface ISupportEmailFactory
 {
     /// <summary>Creates the support notification for a payment that succeeded after the booking hold expired.</summary>
     EmailOutboxEntity CreateLatePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient);
+
+    /// <summary>Creates the support notification for a payment that succeeded after another booking took the booking's period.</summary>
+    EmailOutboxEntity CreateSlotTakenPayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient);
 }
