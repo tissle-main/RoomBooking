@@ -8,19 +8,23 @@ namespace RoomBooking.WebAPI.Features.Email.Services;
 
 public sealed partial class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookingEmailFactory
 {
+    /// <summary>The subject is this prefix followed by the booking title.</summary>
+    public const string ConfirmedSubjectPrefix = "Бронювання підтверджено - ";
+
     public EmailOutboxEntity Create(BookingEntity booking, RoomEntity room, string recipient)
     {
         DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         string startTime = booking.StartTime.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         string endTime = booking.EndTime.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        string nl = Environment.NewLine;
         return new EmailOutboxEntity
         {
             Recipient = recipient,
-            Subject = $"Booking confirmed - {ToSingleLine(booking.Title)}",
-            Body = $"Your booking has been confirmed.{Environment.NewLine}{Environment.NewLine}"
-                   + $"Room: {room.Name}{Environment.NewLine}"
-                   + $"Booking period (UTC): {startTime} - {endTime}{Environment.NewLine}"
-                   + $"Booking ID: {booking.Id}",
+            Subject = $"{ConfirmedSubjectPrefix}{ToSingleLine(booking.Title)}",
+            Body = $"Ваше бронювання підтверджено.{nl}{nl}"
+                   + $"Кімната: {room.Name}{nl}"
+                   + $"Період бронювання (UTC): {startTime} - {endTime}{nl}"
+                   + $"ID бронювання: {booking.Id}",
             CreatedAt = now,
             NextAttemptAt = now
         };

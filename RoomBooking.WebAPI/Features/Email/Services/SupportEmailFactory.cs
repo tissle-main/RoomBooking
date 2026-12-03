@@ -8,13 +8,13 @@ namespace RoomBooking.WebAPI.Features.Email.Services;
 public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISupportEmailFactory
 {
     public const string LatePaymentSubject = "Запізніла оплата бронювання";
-    public const string SlotTakenPaymentSubject = "Booking payment for a taken period";
+    public const string SlotTakenPaymentSubject = "Оплата бронювання за зайнятий період";
 
     public EmailOutboxEntity CreateLatePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient)
     {
         return CreateRefundRequest(
             LatePaymentSubject,
-            "A booking payment was confirmed after the booking hold expired. The booking was not confirmed; a refund is required.",
+            "Оплату бронювання підтверджено після того, як закінчився час утримання бронювання. Бронювання не підтверджено; потрібно повернути кошти.",
             booking, attempt, receivedAtUtc, recipient
         );
     }
@@ -23,7 +23,7 @@ public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISuppor
     {
         return CreateRefundRequest(
             SlotTakenPaymentSubject,
-            "A booking payment was confirmed after another booking took the same room and period. The booking was not confirmed; a refund is required.",
+            "Оплату бронювання підтверджено після того, як інше бронювання зайняло ту саму кімнату й період. Бронювання не підтверджено; потрібно повернути кошти.",
             booking, attempt, receivedAtUtc, recipient
         );
     }
@@ -45,10 +45,10 @@ public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISuppor
             Recipient = recipient,
             Subject = subject,
             Body = $"{summary}{nl}{nl}"
-                   + $"Booking ID: {booking.Id}{nl}"
-                   + $"Payment attempt ID: {attempt.Id}{nl}"
-                   + $"Provider payment ID: {attempt.ProviderPaymentId}{nl}"
-                   + $"Confirmation received at (UTC): {receivedAt.ToString("O", CultureInfo.InvariantCulture)}",
+                   + $"ID бронювання: {booking.Id}{nl}"
+                   + $"ID спроби оплати: {attempt.Id}{nl}"
+                   + $"ID платежу в провайдера: {attempt.ProviderPaymentId}{nl}"
+                   + $"Підтвердження отримано (UTC): {receivedAt.ToString("O", CultureInfo.InvariantCulture)}",
             CreatedAt = now,
             NextAttemptAt = now
         };
