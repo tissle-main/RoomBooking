@@ -14,6 +14,10 @@ public sealed class PaymentAttemptEntityConfiguration : IEntityTypeConfiguration
         builder.Property(a => a.ProviderPaymentId).HasMaxLength(PaymentEntityConstraints.ProviderPaymentIdMaxLength);
         builder.Property(a => a.Amount).IsRequired().HasPrecision(18, 2);
         builder.Property(a => a.Currency).IsRequired().HasMaxLength(PaymentEntityConstraints.CurrencyMaxLength);
+        builder.Property(a => a.AmountTarget).IsRequired().HasPrecision(18, 2);
+        builder.Property(a => a.ExchangeRate).IsRequired().HasPrecision(PaymentEntityConstraints.ExchangeRatePrecision, PaymentEntityConstraints.ExchangeRateScale);
+        builder.Property(a => a.ExchangeRateDate).IsRequired();
+        builder.Property(a => a.ExchangeRateSource).IsRequired().HasMaxLength(PaymentEntityConstraints.ExchangeRateSourceMaxLength);
         builder.Property(a => a.Status).IsRequired();
         builder.Property(a => a.CreatedAt).IsRequired();
         builder.Property(a => a.FailureReason).HasMaxLength(PaymentEntityConstraints.FailureReasonMaxLength);

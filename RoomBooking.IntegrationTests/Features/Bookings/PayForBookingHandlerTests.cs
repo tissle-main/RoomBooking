@@ -8,6 +8,7 @@ using RoomBooking.IntegrationTests.Clients;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
+using Microsoft.AspNetCore.Http;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
@@ -341,5 +342,48 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+    }
+
+    /// <summary>The API runs with the fixed test rate 1 EUR = 1.25 USD, so 1 USD = 0.8 EUR (see the AppHost appsettings.Testing.json).</summary>
+    [Test]
+    public async ValueTask Handler_ShouldFixAmountInAccountingCurrency_AtTestRate(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id) with { Price = 100m, Currency = "USD" };
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == command.BookingId, cancellationToken));
+        await Assert.That(attempt.Amount).IsEqualTo(100m);
+        await Assert.That(attempt.Currency).IsEqualTo("USD");
+        await Assert.That(attempt.AmountTarget).IsEqualTo(80.00m);
+        await Assert.That(attempt.ExchangeRate).IsEqualTo(0.8m);
+        await Assert.That(attempt.ExchangeRateSource).IsEqualTo("Fixed");
+        await Assert.That(attempt.ExchangeRateDate).IsEqualTo(new DateOnly(2026, 12, 1));
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldReportCurrency_WhenItHasNoExchangeRate(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id) with { Currency = "CHF" };
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
+        HttpValidationProblemDetails? problem = await message.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await Assert.That(problem!.Errors.Keys).IsEquivalentTo(["currency"]);
+        int attemptCount = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
+        await Assert.That(attemptCount).IsEqualTo(0);
     }
 }

@@ -13,6 +13,7 @@ using RoomBooking.WebAPI.Features.Bookings;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.Email.Services;
+using RoomBooking.WebAPI.Features.ExchangeRates.Services;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using RoomBooking.WebAPI.Features.Bookings.CancelBooking;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -221,7 +222,7 @@ public sealed class BookingHandlerClockTests(AppFixture thisApp)
         PayForBookingCommand command = TestCommands.PayForBooking(booking.Id);
         command.User = user;
         await using AppDbContext db = thisApp.CreateDbContext();
-        return await new PayForBookingHandler(db, new AcceptingPaymentService(), clock).Handle(command, cancellationToken);
+        return await new PayForBookingHandler(db, new AcceptingPaymentService(), new CurrencyConverter(new TestExchangeRateProvider(), clock), clock).Handle(command, cancellationToken);
     }
 
     private async ValueTask<IBookingDto[]> GetActiveBookingsAsync(

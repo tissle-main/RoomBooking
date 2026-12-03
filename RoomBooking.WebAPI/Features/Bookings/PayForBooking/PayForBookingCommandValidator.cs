@@ -8,6 +8,7 @@ public sealed class PayForBookingCommandValidator : AbstractValidator<PayForBook
     public PayForBookingCommandValidator()
     {
         base.RuleFor(c => c.Price).GreaterThanOrEqualTo(0m);
-        base.RuleFor(c => c.Currency).NotEmpty().Length(PaymentEntityConstraints.CurrencyMaxLength);
+        //An ISO 4217 code in upper case, such as USD or UAH; whether a rate exists for it is checked by the rate provider.
+        base.RuleFor(c => c.Currency).NotEmpty().Length(PaymentEntityConstraints.CurrencyMaxLength).Matches("^[A-Z]{3}$");
     }
 }

@@ -113,6 +113,66 @@ Each command returns the webhook's status code and response, so you can see how 
 
 Demo: create a booking in a paid room, call `/api/bookings/pay`, send `succeed`, restart `roombooking-webapi` from the Aspire dashboard, then send `redeliver` and `late-fail`. The booking stays confirmed, and only one confirmation email is in Mailpit.
 
+## Currency conversion (Frankfurter)
+
+Customers pay in their own currency: the payment provider charges `price` in `currency` exactly as sent to `POST /api/bookings/pay`. Accounting keeps its books in EUR (`PaymentAccounting.Currency`), so when a payment attempt is created the API converts the amount to EUR once and stores on the attempt (`PaymentAttempts`) everything needed to repeat the calculation later:
+
+| Column | Example (100 USD) | Example (100 EUR) |
+| --- | --- | --- |
+| `Amount`, `Currency` | `100.00`, `USD` | `100.00`, `EUR` |
+| `ExchangeRate` (EUR per 1 unit of `Currency`) | `0.800000000000` | `1.000000000000` |
+| `ExchangeRateDate` (date of the rate, from the provider) | `2026-12-01` | the day of the attempt (UTC) |
+| `ExchangeRateSource` | `Frankfurter:blended` | `Identity` |
+| `AmountTarget` (amount in EUR) | `80.00` | `100.00` |
+
+- Formula, the same for every currency: `AmountTarget = Round(Amount * ExchangeRate, 2, MidpointRounding.AwayFromZero)`. The rate is rounded to the stored 12 decimal places before it is used, so `CurrencyConversion.Recalculate(attempt)` repeats the stored result exactly. When the payment is already in EUR the rate is `1` and **no rate is requested**.
+- The amount is fixed when the attempt is created. Resuming the attempt after a provider timeout, and the webhook, never touch it, so a rate change between the pay request and the webhook does not change `AmountTarget`.
+- Without a rate the attempt is not created and nothing is sent to the payment provider: an unknown currency returns `422` with `errors.currency` (`ExchangeRate.UnsupportedCurrency`), an unreachable rate provider returns `400 ExchangeRate.ProviderUnavailable` with a message to try again later. `currency` must be three upper-case letters (`USD`, `UAH`).
+- The pay response is unchanged (`attemptId`, `providerPaymentId`, `status`): the conversion is accounting data and is read from `PaymentAttempts`.
+
+The conversion service itself does not depend on EUR: `ICurrencyConverter.ConvertAsync(amount, from, to)` converts between any two currencies, and the pay handler passes `PaymentAccounting.Currency` as the target. The attempt does not store the target currency while it is always EUR. If accounting switches to another currency, do it in one release: add a `TargetCurrency` column to `PaymentAttempts` whose migration fills existing rows with `EUR` (`defaultValue: "EUR"`), write it in `CurrencyConversion.ApplyTo` and read it in `PayForBookingResponse.From`, then change `PaymentAccounting.Currency`. The Web API applies migrations at startup, so no attempt in the new currency is saved without the column. From then on, sum `AmountTarget` per `TargetCurrency`.
+
+### Rate providers
+
+The provider is replaceable (`IExchangeRateProvider.GetRateAsync(from, to)`, which returns "1 `from` = rate `to`") and selected by `ExchangeRates:Provider`; the API refuses to start with an unknown value.
+
+| Setting | Description |
+| --- | --- |
+| `ExchangeRates:Provider` | `Frankfurter` (default) or `Fixed`. |
+| `ExchangeRates:Frankfurter:BaseUrl` | Default `https://api.frankfurter.dev`. Point it to a self-hosted instance (`docker run -d --init -p 8080:8080 lineofflight/frankfurter`) if needed. |
+| `ExchangeRates:Frankfurter:Providers` | Empty (default): Frankfurter's blended rate, which covers UAH. Set e.g. `ecb` for the official ECB reference rate only (no UAH). |
+| `ExchangeRates:Fixed:BaseCurrency` | The currency the fixed rates are given against. Default `EUR`. |
+| `ExchangeRates:Fixed:Rates:{CUR}` | Units of `CUR` per 1 base currency. Other pairs use the cross rate `Rates[to] / Rates[from]`. A currency that is not listed is unsupported. |
+| `ExchangeRates:Fixed:RateDate` | The date stored for fixed rates (`yyyy-MM-dd`). |
+
+The AppHost forwards the `ExchangeRates` section of its own configuration to the Web API. `appsettings.Development.json` uses `Frankfurter`; `appsettings.Testing.json` uses `Fixed` with base `EUR`, `USD = 1.25` and `UAH = 50` (so 1 USD = 0.8 EUR and 1 UAH = 0.02 EUR), so automated tests never call the network and always get the same numbers.
+
+Frankfurter's blended rate is calculated by Frankfurter from many central banks; it is not an official fixing and may be revised for a few days. Because the rate is stored on the attempt, later revisions do not change recorded amounts. Frankfurter returns rates with about five significant digits, which is why the rate column keeps 12 decimal places (`1 IDR = 0.000050018 EUR`).
+
+### Example: run with the real Frankfurter
+
+1. Check the rate the API will get (no API key needed):
+
+   ```powershell
+   curl.exe "https://api.frankfurter.dev/v2/rate/USD/EUR"
+   # {"date":"2026-12-03","base":"USD","quote":"EUR","rate":0.91981}
+   ```
+
+2. Start `RoomBooking.AppHost` (the Development configuration already uses `ExchangeRates:Provider = Frankfurter`).
+3. Log in, create a booking in a paid room, and pay for it in USD from Scalar or Swagger:
+
+   ```http
+   POST /api/bookings/pay
+   Authorization: Bearer <access token>
+   Content-Type: application/json
+
+   { "bookingId": "<booking id>", "price": 100, "currency": "USD" }
+   ```
+
+   After the `202` response, the attempt in the `PaymentAttempts` table (see DbGate) has `AmountTarget` = `100 * ExchangeRate` rounded to cents (`91.98` at `0.91981`), with `ExchangeRate` and `ExchangeRateDate` from Frankfurter. Pay with `"currency": "EUR"` to see `AmountTarget = 100.00` without a call to Frankfurter, or with `"currency": "XYZ"` to get `422`.
+
+To run the Web API with Frankfurter outside the AppHost defaults, set `ExchangeRates__Provider=Frankfurter` (and optionally `ExchangeRates__Frankfurter__Providers=ecb`) in its environment.
+
 ## Authentication endpoints
 
 | Method | Endpoint | Description |
@@ -133,6 +193,8 @@ dotnet run --project .\RoomBooking.IntegrationTests\RoomBooking.IntegrationTests
 ```
 
 The integration tests start the Aspire AppHost with the `Testing` launch profile and require Docker or Podman to be running. They clear the database and Mailpit before every test, so `appsettings.Testing.json` keeps them away from local data: they use their own database (`appdb_tests`) in the shared SQL Server container, and their own Mailpit container on ports `8026` (web UI) and `1026` (SMTP), which is removed when the run ends.
+
+The Web API under test uses the `Fixed` exchange rate provider (1 EUR = 1.25 USD = 50 UAH), so payment tests do not depend on Frankfurter. Handler tests use `TestExchangeRateProvider`, whose rates a test can change between calls or make unavailable.
 
 Test data comes from the `RoomBooking.Testing` project: fixed valid values (`TestUsers`, `TestCommands`, `TestBookings`) and `HttpClient` helpers for each endpoint. A test changes only the value it checks, for example `TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits)`.
 

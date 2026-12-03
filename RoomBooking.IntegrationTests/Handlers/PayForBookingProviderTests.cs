@@ -9,6 +9,7 @@ using RoomBooking.Data.Entities.Payments;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.Payment;
+using RoomBooking.WebAPI.Features.ExchangeRates.Services;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
@@ -189,6 +190,6 @@ public sealed class PayForBookingProviderTests(AppFixture thisApp)
         PayForBookingCommand command = TestCommands.PayForBooking(booking.Id);
         command.User = user;
         await using AppDbContext db = thisApp.CreateDbContext();
-        return await new PayForBookingHandler(db, paymentService, clock).Handle(command, cancellationToken);
+        return await new PayForBookingHandler(db, paymentService, new CurrencyConverter(new TestExchangeRateProvider(), clock), clock).Handle(command, cancellationToken);
     }
 }

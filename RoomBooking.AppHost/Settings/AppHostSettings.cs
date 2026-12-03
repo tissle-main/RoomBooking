@@ -8,6 +8,7 @@ public sealed class AppHostSettings
     public MailpitSettings Mailpit { get; set; } = new();
     public EmailSettings Email { get; set; } = new();
     public PaymentSettings Payment { get; set; } = new();
+    public ExchangeRateSettings ExchangeRates { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
@@ -44,6 +45,17 @@ public sealed class AppHostSettings
             Payment = new PaymentSettings
             {
                 Provider = configuration.GetValue("Payment:Provider", "Simulator")!
+            },
+            ExchangeRates = new ExchangeRateSettings
+            {
+                Provider = configuration.GetValue("ExchangeRates:Provider", "Frankfurter")!,
+                FrankfurterBaseUrl = configuration["ExchangeRates:Frankfurter:BaseUrl"],
+                FrankfurterProviders = configuration["ExchangeRates:Frankfurter:Providers"],
+                FixedBaseCurrency = configuration["ExchangeRates:Fixed:BaseCurrency"],
+                FixedRates = configuration.GetSection("ExchangeRates:Fixed:Rates").GetChildren()
+                    .Where(rate => !string.IsNullOrWhiteSpace(rate.Value))
+                    .ToDictionary(rate => rate.Key, rate => rate.Value!),
+                FixedRateDate = configuration["ExchangeRates:Fixed:RateDate"]
             }
         };
     }

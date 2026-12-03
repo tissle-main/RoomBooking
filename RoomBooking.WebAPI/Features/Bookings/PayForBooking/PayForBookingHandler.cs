@@ -6,6 +6,7 @@ using RoomBooking.Data;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.WebAPI.Behaviors.Authorized;
+using RoomBooking.WebAPI.Features.ExchangeRates.Services;
 using RoomBooking.WebAPI.Features.Payment;
 using RoomBooking.WebAPI.Features.Payment.Services;
 
@@ -14,6 +15,7 @@ namespace RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 public sealed class PayForBookingHandler(
     AppDbContext thisDbContext,
     IPaymentService thisPaymentService,
+    ICurrencyConverter thisCurrencyConverter,
     TimeProvider thisTimeProvider
 ) : ICommandHandler<PayForBookingCommand, ErrorOr<PayForBookingResponse>>
 {
@@ -49,15 +51,23 @@ public sealed class PayForBookingHandler(
         PaymentAttemptEntity? attempt = await FindPendingAttemptAsync(booking.Id, cancellationToken);
         if(attempt is null)
         {
+            //The amount in the accounting currency is fixed once, when the attempt is created: a resumed attempt and the webhook keep it,
+            //whatever the rate does later. Without a rate nothing is saved and the payment is not sent to the provider.
+            ErrorOr<CurrencyConversion> conversion = await thisCurrencyConverter.ConvertAsync(
+                command.Price, command.Currency, PaymentAccounting.Currency, cancellationToken
+            );
+            if(conversion.IsError)
+            {
+                return conversion.Errors;
+            }
             //The attempt is saved before calling the provider so that every provider payment can be traced back to a booking.
             attempt = new PaymentAttemptEntity
             {
                 BookingId = booking.Id,
-                Amount = command.Price,
-                Currency = command.Currency,
                 Status = PaymentAttemptStatus.Pending,
                 CreatedAt = now
             };
+            conversion.Value.ApplyTo(attempt);
             await thisDbContext.PaymentAttempts.AddAsync(attempt, cancellationToken);
             booking.PaymentState = BookingPaymentState.PendingPayment;
             try
@@ -125,14 +135,14 @@ public sealed class PayForBookingHandler(
                 .FirstOrDefaultAsync(a => a.Id == attempt.Id, CancellationToken.None);
             if(saved?.ProviderPaymentId is not null && !initiation.IsError && saved.ProviderPaymentId == initiation.Value.ProviderPaymentId)
             {
-                return new PayForBookingResponse(saved.Id, saved.ProviderPaymentId, saved.Status);
+                return PayForBookingResponse.From(saved);
             }
             return initiation.IsError ? initiation.Errors : PaymentErrors.PaymentInProgress(booking.Id);
         }
 
         return initiation.IsError
             ? initiation.Errors
-            : new PayForBookingResponse(attempt.Id, attempt.ProviderPaymentId!, attempt.Status);
+            : PayForBookingResponse.From(attempt);
     }
 
     private async ValueTask<PaymentAttemptEntity?> FindPendingAttemptAsync(Guid bookingId, CancellationToken cancellationToken)
