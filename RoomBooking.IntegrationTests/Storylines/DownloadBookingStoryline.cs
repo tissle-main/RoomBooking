@@ -27,8 +27,11 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
     [Test]
     public async ValueTask Run(CancellationToken cancellationToken)
     {
+        //Arrange
         StorylineRooms rooms = await AddRoomsAsync(cancellationToken);
         StorylineAccounts accounts = await CreateAccountsAsync(cancellationToken);
+
+        //Act and assert: each step checks its own result
         BookingDto freeBooking = await FirstAccountBooksFreeRoomAsync(rooms.FreeRoom.Id, cancellationToken);
         string firstCalendar = await FirstAccountDownloadsBookingAsync(freeBooking.Id, cancellationToken);
         await FirstAccountDownloadsSameBookingAgainAsync(freeBooking.Id, firstCalendar, cancellationToken);

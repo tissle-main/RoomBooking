@@ -31,43 +31,55 @@ public sealed class HmacWebhookSignatureVerifierTests
     [Test]
     public async ValueTask IsValid_ShouldAcceptCorrectSignature()
     {
+        //Arrange
         string timestamp = Timestamp(Now);
 
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(Body, timestamp, Sign(Secret, timestamp, Body));
 
+        //Assert
         await Assert.That(isValid).IsTrue();
     }
 
     [Test]
     public async ValueTask IsValid_ShouldRejectModifiedBody()
     {
+        //Arrange
         string timestamp = Timestamp(Now);
         string signature = Sign(Secret, timestamp, Body);
         byte[] modified = [.. Body];
         modified[^2] ^= 1;
 
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(modified, timestamp, signature);
 
+        //Assert
         await Assert.That(isValid).IsFalse();
     }
 
     [Test]
     public async ValueTask IsValid_ShouldRejectSignatureWithAnotherSecret()
     {
+        //Arrange
         string timestamp = Timestamp(Now);
 
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(Body, timestamp, Sign("another-secret-0123456789", timestamp, Body));
 
+        //Assert
         await Assert.That(isValid).IsFalse();
     }
 
     [Test]
     public async ValueTask IsValid_ShouldRejectChangedTimestamp()
     {
+        //Arrange
         string signature = Sign(Secret, Timestamp(Now), Body);
 
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(Body, Timestamp(Now.AddSeconds(1)), signature);
 
+        //Assert
         await Assert.That(isValid).IsFalse();
     }
 
@@ -76,10 +88,13 @@ public sealed class HmacWebhookSignatureVerifierTests
     [Arguments(301)]
     public async ValueTask IsValid_ShouldRejectTimestampOutsideTolerance(int offsetSeconds)
     {
+        //Arrange
         string timestamp = Timestamp(Now.AddSeconds(offsetSeconds));
 
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(Body, timestamp, Sign(Secret, timestamp, Body));
 
+        //Assert
         await Assert.That(isValid).IsFalse();
     }
 
@@ -91,8 +106,10 @@ public sealed class HmacWebhookSignatureVerifierTests
     [Arguments("1893499200", "sha256=not-hex")]
     public async ValueTask IsValid_ShouldRejectMalformedHeaders(string? timestamp, string? signature)
     {
+        //Act
         bool isValid = CreateVerifier(Now).IsValid(Body, timestamp, signature);
 
+        //Assert
         await Assert.That(isValid).IsFalse();
     }
 }

@@ -26,7 +26,10 @@ public sealed class BookingStoryline(AppFixture thisApp)
     [Test]
     public async ValueTask Run(CancellationToken cancellationToken)
     {
+        //Arrange
         StorylineAccounts accounts = await CreateAccountsAndGetFreeRoomAsync(cancellationToken);
+
+        //Act and assert: each step checks its own result
         StorylineBooking storyline = await BookAsFirstAccountAsync(accounts, cancellationToken);
         await SecondAccountSeesOnlyBookingPeriodAsync(storyline, cancellationToken);
         await SecondAccountCannotBookOverlappingPeriodAsync(storyline, cancellationToken);
@@ -196,8 +199,6 @@ public sealed class BookingStoryline(AppFixture thisApp)
         CancellationToken cancellationToken
     )
     {
-        //Arrange
-
         //Act
         BookingEntity? booking = await thisApp.ExecuteDbContextAsync(async db =>
         {

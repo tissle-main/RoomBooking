@@ -27,7 +27,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         await thisApp.ResetAsync(cancellationToken);
         StorylineAccounts accounts = await CreateAccountsAndAddPaidRoomAsync(cancellationToken);
 
-        //Act
+        //Act and assert: each step checks its own result
         BookingDto firstBooking = await FirstAccountBooksPaidRoomAsync(accounts.PaidRoomId, cancellationToken);
         await ExpireFirstBookingAsync(firstBooking.Id, cancellationToken);
         await FirstAccountCannotPayExpiredBookingAsync(firstBooking.Id, cancellationToken);

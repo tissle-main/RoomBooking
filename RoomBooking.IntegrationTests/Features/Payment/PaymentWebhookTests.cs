@@ -35,10 +35,13 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask SignedSuccess_ShouldConfirmBooking(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         await Assert.That(delivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Applied);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
@@ -53,10 +56,13 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask SignedFailure_ShouldRecordFailedAttempt(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("fail", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
         await Assert.That(state.BookingState).IsEqualTo(BookingPaymentState.PaymentFailed);
@@ -69,11 +75,14 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask FailureAfterHoldExpired_ShouldNotNotifySupport(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await ExpireHoldAsync(started.BookingId, cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("fail", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
         await Assert.That(state.AttemptStatuses).IsEquivalentTo([PaymentAttemptStatus.Failed]);
@@ -84,14 +93,17 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask RedeliveredSuccess_AfterApiRestart_ShouldChangeNothing(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
         PaymentState before = await GetStateAsync(started.BookingId, cancellationToken);
 
+        //Act
         await thisApp.RestartWebApiAsync(cancellationToken);
         SimulatorDelivery redelivery = await thisApp.SimulateAsync("redeliver", started.Payment.ProviderPaymentId, cancellationToken);
         SimulatorDelivery secondSuccess = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(redelivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         await Assert.That(redelivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Duplicate);
         await Assert.That(secondSuccess.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
@@ -106,11 +118,14 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask LateFailure_ShouldNotOverrideSuccess(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Act
         SimulatorDelivery lateFailure = await thisApp.SimulateAsync("late-fail", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(lateFailure.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         await Assert.That(lateFailure.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Ignored);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
@@ -123,10 +138,13 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask InvalidSignature_ShouldNotChangeBooking(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken, invalidSignature: true);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.Unauthorized);
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
     }
@@ -135,13 +153,16 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask ForgedSignature_ShouldNotChangeBooking(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         using HttpRequestMessage request = CreateSuccessWebhookRequest(started);
         request.Headers.Add(PaymentWebhookHeaders.Timestamp, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
         request.Headers.Add(PaymentWebhookHeaders.Signature, $"{PaymentWebhookHeaders.SignaturePrefix}{new string('0', 64)}");
 
+        //Act
         using HttpResponseMessage response = await thisApp.HttpClient.SendAsync(request, cancellationToken);
 
+        //Assert
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
     }
@@ -149,11 +170,14 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask MissingSignatureHeaders_ShouldNotChangeBooking(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         using HttpRequestMessage request = CreateSuccessWebhookRequest(started);
 
+        //Act
         using HttpResponseMessage response = await thisApp.HttpClient.SendAsync(request, cancellationToken);
 
+        //Assert
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
     }
@@ -171,10 +195,13 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask UnknownPayment_ShouldNotChangeBookings(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateUnknownPaymentAsync(cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.NotFound);
         await AssertUnchangedAsync(started.BookingId, cancellationToken);
     }
@@ -182,6 +209,7 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask SuccessForCancelledBooking_ShouldNotConfirmIt(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
@@ -190,8 +218,10 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
             await db.SaveChangesAsync(cancellationToken);
         });
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
         await Assert.That(state.BookingState).IsEqualTo(BookingPaymentState.PendingPayment);
@@ -203,11 +233,14 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask SuccessAfterHoldExpired_ShouldNotConfirmBookingAndNotifySupport(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await ExpireHoldAsync(started.BookingId, cancellationToken);
 
+        //Act
         SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
 
+        //Assert
         await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
         await Assert.That(delivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Applied);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
@@ -235,15 +268,18 @@ public sealed class PaymentWebhookTests(AppFixture thisApp)
     [Test]
     public async ValueTask LateSuccess_Repeated_ShouldLeaveOneSupportEmailInMailpit(CancellationToken cancellationToken)
     {
+        //Arrange
         StartedPayment started = await StartPaymentAsync(cancellationToken);
         await ExpireHoldAsync(started.BookingId, cancellationToken);
         await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
         await thisApp.WaitForEmailAsync(SupportAddress, SupportEmailFactory.LatePaymentSubject, cancellationToken, started.BookingId.ToString());
 
+        //Act
         SimulatorDelivery redelivery = await thisApp.SimulateAsync("redeliver", started.Payment.ProviderPaymentId, cancellationToken);
         SimulatorDelivery secondSuccess = await thisApp.SimulateAsync("succeed", started.Payment.ProviderPaymentId, cancellationToken);
         await thisApp.WaitForOutboxDeliveredAsync(cancellationToken);
 
+        //Assert
         await Assert.That(redelivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Duplicate);
         await Assert.That(secondSuccess.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Ignored);
         PaymentState state = await GetStateAsync(started.BookingId, cancellationToken);
