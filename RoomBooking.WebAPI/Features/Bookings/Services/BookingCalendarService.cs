@@ -24,6 +24,8 @@ public sealed class BookingCalendarService(TimeProvider thisTimeProvider) : IBoo
             End = new CalDateTime(booking.EndTime.UtcDateTime)
         });
 
-        return new CalendarSerializer().SerializeToString(calendar);
+        //Ical.Net returns null only for objects it cannot serialize, which a Calendar never is.
+        return new CalendarSerializer().SerializeToString(calendar)
+            ?? throw new InvalidOperationException($"Ical.Net returned no calendar text for booking '{booking.Id}'.");
     }
 }
