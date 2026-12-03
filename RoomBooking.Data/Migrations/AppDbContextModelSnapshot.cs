@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261201160000_AddEmailOutbox";
+    public override string LastMigrationId => "20261203085903_AddPendingPaymentAttemptIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -265,6 +265,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("ProviderPaymentId")
                     .IsUnique()
                     .HasFilter("[ProviderPaymentId] IS NOT NULL");
+
+                b.HasIndex(new[] { "BookingId" }, "IX_PaymentAttempts_BookingId_Pending")
+                    .IsUnique()
+                    .HasFilter("[Status] = 0");
 
                 b.ToTable("PaymentAttempts");
             });

@@ -67,6 +67,46 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         await Assert.That(attemptCount).IsEqualTo(1);
     }
 
+    /// <summary>A double click: the same pay request sent twice at once through the API and the payment simulator.</summary>
+    [Test]
+    public async ValueTask Handler_ShouldCreateOneAttempt_WhenRequestsArriveTogether(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
+
+        //Act
+        HttpResponseMessage[] messages = await Task.WhenAll(
+            thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken).AsTask(),
+            thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken).AsTask()
+        );
+
+        //Assert
+        try
+        {
+            HttpStatusCode[] statuses = messages.Select(m => m.StatusCode).ToArray();
+            await Assert.That(statuses).Contains(HttpStatusCode.Accepted);
+            await Assert.That(statuses.All(s => s is HttpStatusCode.Accepted or HttpStatusCode.Conflict)).IsTrue();
+            PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
+                await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == command.BookingId, cancellationToken));
+            await Assert.That(attempt.ProviderPaymentId).IsNotNull();
+            foreach(HttpResponseMessage message in messages.Where(m => m.StatusCode == HttpStatusCode.Accepted))
+            {
+                PayForBookingResponse? response = await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken);
+                await Assert.That(response!.AttemptId).IsEqualTo(attempt.Id);
+                await Assert.That(response.ProviderPaymentId).IsEqualTo(attempt.ProviderPaymentId);
+            }
+        }
+        finally
+        {
+            foreach(HttpResponseMessage message in messages)
+            {
+                message.Dispose();
+            }
+        }
+    }
+
     [Test]
     public async ValueTask Handler_ShouldAllowNewAttempt_AfterFailedAttempt(CancellationToken cancellationToken)
     {

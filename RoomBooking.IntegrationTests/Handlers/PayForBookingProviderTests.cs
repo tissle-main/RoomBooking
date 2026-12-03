@@ -8,6 +8,7 @@ using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.Data.Entities.Payments;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Behaviors.Authorized;
+using RoomBooking.WebAPI.Features.Payment;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 
@@ -29,6 +30,96 @@ public sealed class PayForBookingProviderTests(AppFixture thisApp)
                 ? new PaymentInitiation($"pay_{attemptId:N}")
                 : Error.Failure(ProviderErrorCode, "The payment provider is unavailable.");
             return ValueTask.FromResult(result);
+        }
+    }
+
+    /// <summary>Answers with a timeout first, then like a provider with idempotency keys: one payment per key.</summary>
+    private sealed class TimingOutPaymentService(int timeouts, TimeSpan delay = default) : IPaymentService
+    {
+        private int thisCalls;
+
+        public System.Collections.Concurrent.ConcurrentQueue<Guid> AttemptIds { get; } = new();
+
+        public async ValueTask<ErrorOr<PaymentInitiation>> CreatePaymentAsync(Guid attemptId, decimal amount, string currency, CancellationToken cancellationToken)
+        {
+            AttemptIds.Enqueue(attemptId);
+            if(delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, cancellationToken);
+            }
+            return Interlocked.Increment(ref thisCalls) <= timeouts
+                ? PaymentErrors.PaymentProviderTimeout()
+                : new PaymentInitiation($"pay_{attemptId:N}");
+        }
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldKeepAttemptPending_WhenProviderTimesOut(CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, BookingEntity booking) = await AddUserWithPendingBookingAsync(cancellationToken);
+
+        //Act
+        ErrorOr<PayForBookingResponse> result = await PayAsync(user, booking, new TimingOutPaymentService(timeouts: 1), TestClock.Create(), cancellationToken);
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentProviderTimeoutErrorCode);
+        PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.AsNoTracking().SingleAsync(cancellationToken));
+        await Assert.That(attempt.Status).IsEqualTo(PaymentAttemptStatus.Pending);
+        await Assert.That(attempt.ProviderPaymentId).IsNull();
+        BookingPaymentState state = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.Bookings.Where(item => item.Id == booking.Id).Select(item => item.PaymentState).SingleAsync(cancellationToken));
+        await Assert.That(state).IsEqualTo(BookingPaymentState.PendingPayment);
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldResumeSameAttempt_AfterProviderTimedOut(CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, BookingEntity booking) = await AddUserWithPendingBookingAsync(cancellationToken);
+        TimingOutPaymentService provider = new(timeouts: 1);
+        FakeTimeProvider clock = TestClock.Create();
+        await PayAsync(user, booking, provider, clock, cancellationToken);
+
+        //Act
+        ErrorOr<PayForBookingResponse> result = await PayAsync(user, booking, provider, clock, cancellationToken);
+
+        //Assert
+        await Assert.That(result.IsError).IsFalse();
+        PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.AsNoTracking().SingleAsync(cancellationToken));
+        await Assert.That(result.Value.AttemptId).IsEqualTo(attempt.Id);
+        await Assert.That(attempt.Status).IsEqualTo(PaymentAttemptStatus.Pending);
+        await Assert.That(attempt.ProviderPaymentId).IsEqualTo($"pay_{attempt.Id:N}");
+        await Assert.That(provider.AttemptIds).IsEquivalentTo([attempt.Id, attempt.Id]);
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldCreateOneAttempt_ForParallelRequests(CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, BookingEntity booking) = await AddUserWithPendingBookingAsync(cancellationToken);
+        TimingOutPaymentService provider = new(timeouts: 0, delay: TimeSpan.FromMilliseconds(200));
+        FakeTimeProvider clock = TestClock.Create();
+
+        //Act
+        ErrorOr<PayForBookingResponse>[] results = await Task.WhenAll(
+            Enumerable.Range(0, 4).Select(_ => PayAsync(user, booking, provider, clock, cancellationToken).AsTask())
+        );
+
+        //Assert
+        PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.AsNoTracking().SingleAsync(cancellationToken));
+        await Assert.That(attempt.ProviderPaymentId).IsEqualTo($"pay_{attempt.Id:N}");
+        await Assert.That(provider.AttemptIds.Distinct()).IsEquivalentTo([attempt.Id]);
+        foreach(ErrorOr<PayForBookingResponse> result in results)
+        {
+            if(result.IsError)
+            {
+                await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentInProgressErrorCode);
+            }
+            else
+            {
+                await Assert.That(result.Value.AttemptId).IsEqualTo(attempt.Id);
+            }
         }
     }
 

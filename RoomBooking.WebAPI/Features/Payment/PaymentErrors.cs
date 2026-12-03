@@ -6,6 +6,7 @@ public static class PaymentErrors
 {
     public const string PaymentInProgressErrorCode = "Payment.InProgress";
     public const string PaymentProviderUnavailableErrorCode = "Payment.ProviderUnavailable";
+    public const string PaymentProviderTimeoutErrorCode = "Payment.ProviderTimeout";
     public const string PaymentNotFoundErrorCode = "Payment.NotFound";
     public const string WebhookSignatureInvalidErrorCode = "Payment.WebhookSignatureInvalid";
     public const string WebhookPayloadInvalidErrorCode = "Payment.WebhookPayloadInvalid";
@@ -18,6 +19,17 @@ public static class PaymentErrors
     public static Error PaymentProviderUnavailable(string detail)
     {
         return Error.Failure(PaymentProviderUnavailableErrorCode, $"The payment provider did not accept the payment: {detail}");
+    }
+    /// <summary>
+    /// The provider did not answer in time, so it may or may not have registered the payment. The attempt stays pending,
+    /// and the next pay request for the booking resumes it with the same idempotency key.
+    /// </summary>
+    public static Error PaymentProviderTimeout()
+    {
+        return Error.Failure(
+            PaymentProviderTimeoutErrorCode,
+            "The payment provider did not answer in time. Repeat the payment request to resume the same payment."
+        );
     }
     public static Error PaymentNotFound(string providerPaymentId)
     {
