@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
@@ -15,7 +15,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser();
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -35,7 +35,8 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = await thisApp.AddUsersAndPickRandomAsync(cancellationToken);
+        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
+        RegisterUserCommand command = new(user.Email!, password);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
@@ -44,68 +45,15 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 
+    /// <summary>
+    /// Each validation rule is checked by the validator unit tests; this only checks that the endpoint runs the validator.
+    /// </summary>
     [Test]
-    public async ValueTask Handler_ShouldFail_WhenEmailIsInvalid(CancellationToken cancellationToken)
+    public async ValueTask Handler_ShouldFail_WhenCommandIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithInvalidEmail().Generate();
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordTooShort(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithTooShortPassword().Generate();
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainUppercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutUppercaseLetters().Generate();
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainLowercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutLowercaseLetters().Generate();
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenPasswordDoNotContainDigits(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        RegisterUserCommand command = new Faker<RegisterUserCommand>().Valid().WithPasswordWithoutDigits().Generate();
+        RegisterUserCommand command = TestCommands.RegisterUser(email: TestUsers.InvalidEmail);
 
         //Act
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);

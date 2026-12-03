@@ -11,7 +11,8 @@ using RoomBooking.WebAPI.Features.Bookings.Dtos;
 namespace RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
 public sealed class GetActiveBookingsHandler(
-    AppDbContext thisDbContext
+    AppDbContext thisDbContext,
+    TimeProvider thisTimeProvider
 ) : IQueryHandler<GetActiveBookingsQuery, ErrorOr<IEnumerable<IBookingDto>>>
 {
     #region IQueryHandler<GetActiveBookingsQuery, ErrorOr<IEnumerable<IBookingDto>>>
@@ -28,7 +29,7 @@ public sealed class GetActiveBookingsHandler(
 
         DateTime dayStart = query.Day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         DateTime dayEnd = query.Day.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        DateTime now = DateTime.UtcNow;
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         IQueryable<BookingEntity> activeBookings = thisDbContext.Bookings.AsNoTracking().Where(
             b => b.RoomId == room.Id
                  && !b.Cancelled

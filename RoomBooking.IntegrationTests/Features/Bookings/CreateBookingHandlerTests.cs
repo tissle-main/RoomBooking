@@ -1,156 +1,192 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
-using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
-using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class CreateBookingHandlerTests(AppFixture thisApp)
 {
-    private static DateTimeOffset BookingStartTime { get; } = new(2030, 1, 1, 10, 0, 0, TimeSpan.Zero);
-    private static DateTimeOffset BookingEndTime { get; } = new(2030, 1, 1, 12, 0, 0, TimeSpan.Zero);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    /// <summary>How long a new booking of a paid room is held for payment.</summary>
+    private static readonly TimeSpan PaymentHold = TimeSpan.FromMinutes(15);
 
-    private async ValueTask<Guid> GetRoomIdAsync(CancellationToken cancellationToken)
+    private async ValueTask<(UserEntity User, Guid RoomId)> AddUserAndPaidRoomAsync(CancellationToken cancellationToken)
     {
-        return await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            return await db.Rooms.OrderBy(room => room.Name).Select(room => room.Id).FirstAsync(cancellationToken);
-        });
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        return (user, roomId);
     }
-    private static Faker<BookingEntity> CreateBookingFaker(Guid roomId)
+
+    private async ValueTask<BookingEntity> CreateAndReadStoredBookingAsync(CreateBookingCommand command, CancellationToken cancellationToken)
     {
-        return new Faker<BookingEntity>().Valid(roomId).WithBookingPeriod(BookingStartTime, BookingEndTime);
+        (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(command, cancellationToken);
+        using(message)
+        {
+            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        }
+        BookingEntity stored = await thisApp.ExecuteDbContextAsync(async db => await db.Bookings.AsNoTracking().SingleAsync(cancellationToken));
+        await Assert.That(BookingDto.FromSource(stored)).IsEquivalentTo(booking);
+        await Assert.That(stored.Title).IsEqualTo(command.Title);
+        await Assert.That(stored.StartTime).IsEqualTo(command.StartTime.ToUniversalTime());
+        await Assert.That(stored.EndTime).IsEqualTo(command.EndTime.ToUniversalTime());
+        await Assert.That(stored.PaymentTime).IsNull();
+        return stored;
     }
 
     [Test]
-    [Arguments(true, BookingPaymentState.NotRequired)]
-    [Arguments(false, BookingPaymentState.PendingPayment)]
-    public async ValueTask Handler_ShouldCreateBooking(bool roomIsFree, BookingPaymentState expectedPaymentState, CancellationToken cancellationToken)
+    public async ValueTask Handler_ShouldCreateBookingWithoutPayment_WhenRoomIsFree(CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomEntity room = await db.Rooms.OrderBy(room => room.Name).FirstAsync(cancellationToken);
-            room.IsFree = roomIsFree;
-            await db.SaveChangesAsync(cancellationToken);
-            return room.Id;
-        });
-        CreateBookingCommand command = new(CreateBookingFaker(roomId));
+        (UserEntity user, _) = await thisApp.AddUserAndLoginAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: true, cancellationToken)).Id;
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
+
+        //Act
+        BookingEntity stored = await CreateAndReadStoredBookingAsync(command, cancellationToken);
+
+        //Assert
+        await Assert.That(stored.UserId).IsEqualTo(user.Id);
+        await Assert.That(stored.PaymentState).IsEqualTo(BookingPaymentState.NotRequired);
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldCreateBookingWaitingForPayment_WhenRoomIsPaid(CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId);
         DateTime beforeCreate = DateTime.UtcNow;
 
         //Act
-        (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBooking2(command, cancellationToken);
-        await Assert.That(message.IsSuccessStatusCode).IsTrue();
-        await Assert.That(booking).IsNotNull();
+        BookingEntity stored = await CreateAndReadStoredBookingAsync(command, cancellationToken);
 
         //Assert
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            BookingEntity? bookingEntity = await db.Bookings.SingleOrDefaultAsync(cancellationToken);
-            await Assert.That(bookingEntity).IsNotNull();
-            await Assert.That(BookingDto.FromSource(bookingEntity)).IsEquivalentTo(booking);
-            await Assert.That(bookingEntity.Title).IsEqualTo(command.Title);
-            await Assert.That(bookingEntity.StartTime).IsEqualTo(command.StartTime.ToUniversalTime());
-            await Assert.That(bookingEntity.EndTime).IsEqualTo(command.EndTime.ToUniversalTime());
-            await Assert.That(bookingEntity.UserId).IsEqualTo(user.Id);
-            await Assert.That(bookingEntity.PaymentState).IsEqualTo(expectedPaymentState);
-            await Assert.That(bookingEntity.PaymentTime).IsNull();
-            if(expectedPaymentState == BookingPaymentState.PendingPayment)
-            {
-                DateTime earliestExpiry = beforeCreate.AddMinutes(15);
-                DateTime latestExpiry = DateTime.UtcNow.AddMinutes(15);
-                await Assert.That(bookingEntity.PendingPaymentExpireAt >= earliestExpiry
-                                  && bookingEntity.PendingPaymentExpireAt <= latestExpiry).IsTrue();
-            }
-        });
+        await Assert.That(stored.UserId).IsEqualTo(user.Id);
+        await Assert.That(stored.PaymentState).IsEqualTo(BookingPaymentState.PendingPayment);
+        await Assert.That(stored.PendingPaymentExpireAt)
+            .IsGreaterThanOrEqualTo(beforeCreate.Add(PaymentHold))
+            .And.IsLessThanOrEqualTo(DateTime.UtcNow.Add(PaymentHold));
     }
 
+    /// <summary>The existing booking is 10:00–11:00; the offsets move the start and end of the new one.</summary>
     [Test]
-    [Arguments(0)]
-    [Arguments(30)]
-    [Arguments(-30)]
-    public async ValueTask Handler_ShouldFail_WhenOverlaps(int minutesOffset, CancellationToken cancellationToken)
+    [Arguments(0, 0)]       //same period
+    [Arguments(30, 30)]     //starts inside, ends after
+    [Arguments(-30, -30)]   //starts before, ends inside
+    [Arguments(15, -15)]    //inside the existing booking
+    [Arguments(-15, 15)]    //covers the existing booking
+    public async ValueTask Handler_ShouldFail_WhenPeriodOverlapsExistingBooking(
+        int startOffsetMinutes,
+        int endOffsetMinutes,
+        CancellationToken cancellationToken
+    )
     {
         //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await GetRoomIdAsync(cancellationToken);
-        List<BookingEntity> bookings = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            return await CreateBookingFaker(roomId).WithUserId(user.Id).SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
-        });
-        BookingEntity booking = bookings.Single();
-        var command = new CreateBookingCommand(CreateBookingFaker(booking.RoomId)) with
-        {
-            StartTime = booking.StartTime.AddMinutes(minutesOffset),
-            EndTime = booking.EndTime.AddMinutes(minutesOffset)
-        };
+        (UserEntity user, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        await thisApp.AddBookingAsync(TestBookings.Create(roomId, user.Id), cancellationToken);
+        CreateBookingCommand command = TestCommands.CreateBooking(
+            roomId,
+            TestBookings.DefaultStart.AddMinutes(startOffsetMinutes),
+            TestBookings.DefaultEnd.AddMinutes(endOffsetMinutes)
+        );
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
     }
 
     [Test]
-    [Arguments(BookingPaymentState.NotRequired, false, true)]
-    [Arguments(BookingPaymentState.PaymentSucceded, false, true)]
-    [Arguments(BookingPaymentState.PendingPayment, false, true)]
-    [Arguments(BookingPaymentState.PendingPayment, true, false)]
-    [Arguments(BookingPaymentState.PaymentFailed, true, false)]
-    public async ValueTask Handler_ShouldConsiderPaymentState_WhenCheckingOverlaps(
+    [Arguments(-60)]    //ends when the existing booking starts
+    [Arguments(60)]     //starts when the existing booking ends
+    public async ValueTask Handler_ShouldCreateBooking_WhenPeriodIsAdjacentToExistingBooking(int offsetMinutes, CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        await thisApp.AddBookingAsync(TestBookings.Create(roomId, user.Id), cancellationToken);
+        CreateBookingCommand command = TestCommands.CreateBooking(
+            roomId,
+            TestBookings.DefaultStart.AddMinutes(offsetMinutes),
+            TestBookings.DefaultEnd.AddMinutes(offsetMinutes)
+        );
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
+    [Arguments(BookingPaymentState.NotRequired)]
+    [Arguments(BookingPaymentState.PaymentSucceded)]
+    [Arguments(BookingPaymentState.PendingPayment)]
+    public async ValueTask Handler_ShouldFail_WhenExistingBookingHoldsThePeriod(BookingPaymentState existingPaymentState, CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, user.Id, paymentState: existingPaymentState, pendingPaymentExpiresAt: TestBookings.ActivePaymentExpiresAt),
+            cancellationToken
+        );
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(roomId), cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+    }
+
+    [Test]
+    [Arguments(BookingPaymentState.PendingPayment, false)]  //payment hold expired
+    [Arguments(BookingPaymentState.PaymentFailed, false)]
+    [Arguments(BookingPaymentState.NotRequired, true)]      //cancelled
+    public async ValueTask Handler_ShouldCreateBooking_WhenExistingBookingNoLongerHoldsThePeriod(
         BookingPaymentState existingPaymentState,
-        bool existingPaymentIsExpired,
-        bool shouldOverlap,
+        bool existingCancelled,
         CancellationToken cancellationToken
     )
     {
         //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, _) = await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await GetRoomIdAsync(cancellationToken);
-        BookingEntity existingBooking = CreateBookingFaker(roomId).WithUserId(user.Id)
-            .WithPaymentState(existingPaymentState)
-            .WithPendingPaymentExpiresAt(existingPaymentIsExpired ? ExpiredPaymentAt : ActivePaymentExpiresAt)
-            .Generate();
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            await db.Bookings.AddAsync(existingBooking, cancellationToken);
-            await db.SaveChangesAsync(cancellationToken);
-        });
-        var command = new CreateBookingCommand(CreateBookingFaker(roomId)) with
-        {
-            StartTime = existingBooking.StartTime,
-            EndTime = existingBooking.EndTime
-        };
+        (UserEntity user, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        await thisApp.AddBookingAsync(
+            TestBookings.Create(
+                roomId,
+                user.Id,
+                paymentState: existingPaymentState,
+                pendingPaymentExpiresAt: TestBookings.ExpiredPaymentAt,
+                cancelled: existingCancelled
+            ),
+            cancellationToken
+        );
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(roomId), cancellationToken);
 
         //Assert
-        if(shouldOverlap)
-        {
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
-        }
-        else
-        {
-            await Assert.That(message.IsSuccessStatusCode).IsTrue();
-        }
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldFail_WhenRoomNotFound(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(Guid.NewGuid()), cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -158,58 +194,27 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        CreateBookingCommand command = new(CreateBookingFaker(Guid.NewGuid()));
+        CreateBookingCommand command = TestCommands.CreateBooking(Guid.NewGuid());
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
+    /// <summary>
+    /// Each validation rule is checked by the validator unit tests; this only checks that the endpoint runs the validator.
+    /// </summary>
     [Test]
-    public async ValueTask Handler_ShouldFail_WhenTitleIsEmpty(CancellationToken cancellationToken)
+    public async ValueTask Handler_ShouldFail_WhenCommandIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await GetRoomIdAsync(cancellationToken);
-        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithEmptyTitle());
+        (_, Guid roomId) = await AddUserAndPaidRoomAsync(cancellationToken);
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId, title: string.Empty);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenTitleIsTooLarge(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await GetRoomIdAsync(cancellationToken);
-        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithTooLargeTitle());
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
-
-        //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
-    }
-
-    [Test]
-    public async ValueTask Handler_ShouldFail_WhenBookingPeriodIsInvalid(CancellationToken cancellationToken)
-    {
-        //Arrange
-        await thisApp.ResetAsync(cancellationToken);
-        await thisApp.AddUsers2AndLoginRandomAsync(cancellationToken);
-        Guid roomId = await GetRoomIdAsync(cancellationToken);
-        CreateBookingCommand command = new(CreateBookingFaker(roomId).WithBookingPeriod(BookingEndTime, BookingStartTime));
-
-        //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBooking(command, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);

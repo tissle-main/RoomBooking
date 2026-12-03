@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using FluentValidation.TestHelper;
 using RoomBooking.WebAPI.Features.Auth.Handlers.LoginUser;
 
@@ -12,7 +12,7 @@ public sealed class LoginUserCommandValidatorTests
     public async ValueTask Validator_ShouldPass_WhenCommandIsValid(CancellationToken cancellationToken)
     {
         //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().Generate();
+        LoginUserCommand command = TestCommands.LoginUser();
 
         //Act
         TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -25,7 +25,7 @@ public sealed class LoginUserCommandValidatorTests
     public async ValueTask Validator_ShouldNotPass_WhenEmailIsInvalid(CancellationToken cancellationToken)
     {
         //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithInvalidEmail().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(email: TestUsers.InvalidEmail);
 
         //Act
         TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
@@ -35,49 +35,14 @@ public sealed class LoginUserCommandValidatorTests
     }
 
     [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordTooShort(CancellationToken cancellationToken)
+    [Arguments(TestUsers.TooShortPassword)]
+    [Arguments(TestUsers.PasswordWithoutUppercase)]
+    [Arguments(TestUsers.PasswordWithoutLowercase)]
+    [Arguments(TestUsers.PasswordWithoutDigits)]
+    public async ValueTask Validator_ShouldNotPass_WhenPasswordBreaksARule(string password, CancellationToken cancellationToken)
     {
         //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithTooShortPassword().Generate();
-
-        //Act
-        TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainUppercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutUppercaseLetters().Generate();
-
-        //Act
-        TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainLowercaseLetters(CancellationToken cancellationToken)
-    {
-        //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutLowercaseLetters().Generate();
-
-        //Act
-        TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);
-
-        //Assert
-        result.ShouldHaveValidationErrorFor(c => c.Password);
-    }
-
-    [Test]
-    public async ValueTask Validator_ShouldNotPass_WhenPasswordDoNotContainDigits(CancellationToken cancellationToken)
-    {
-        //Arrange
-        LoginUserCommand command = new Faker<LoginUserCommand>().Valid().WithPasswordWithoutDigits().Generate();
+        LoginUserCommand command = TestCommands.LoginUser(password: password);
 
         //Act
         TestValidationResult<LoginUserCommand> result = await Validator.TestValidateAsync(command, null, cancellationToken);

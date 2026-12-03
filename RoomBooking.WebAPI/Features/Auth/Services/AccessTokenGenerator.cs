@@ -11,7 +11,8 @@ namespace RoomBooking.WebAPI.Features.Auth.Services;
 
 public sealed class AccessTokenGenerator(
     UserManager<UserEntity> thisUserManager,
-    IOptions<JwtOptions> thisJwtOptions
+    IOptions<JwtOptions> thisJwtOptions,
+    TimeProvider thisTimeProvider
 ) : IAccessTokenGenerator
 {
     #region IAccessTokenGenerator
@@ -32,7 +33,7 @@ public sealed class AccessTokenGenerator(
             issuer: thisJwtOptions.Value.Issuer,
             audience: thisJwtOptions.Value.Audience,
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(thisJwtOptions.Value.ExpireMinutes),
+            expires: thisTimeProvider.GetUtcNow().UtcDateTime.AddMinutes(thisJwtOptions.Value.ExpireMinutes),
             signingCredentials: credentials
         );
         return new JwtSecurityTokenHandler().WriteToken(token);

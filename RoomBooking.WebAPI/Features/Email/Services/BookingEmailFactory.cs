@@ -5,10 +5,11 @@ using RoomBooking.Data.Entities.Rooms;
 
 namespace RoomBooking.WebAPI.Features.Email.Services;
 
-public sealed class BookingEmailFactory : IBookingEmailFactory
+public sealed class BookingEmailFactory(TimeProvider thisTimeProvider) : IBookingEmailFactory
 {
     public EmailOutboxEntity Create(BookingEntity booking, RoomEntity room, string recipient)
     {
+        DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
         string startTime = booking.StartTime.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         string endTime = booking.EndTime.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         return new EmailOutboxEntity
@@ -19,8 +20,8 @@ public sealed class BookingEmailFactory : IBookingEmailFactory
                    + $"Room: {room.Name}{Environment.NewLine}"
                    + $"Booking period (UTC): {startTime} - {endTime}{Environment.NewLine}"
                    + $"Booking ID: {booking.Id}",
-            CreatedAt = DateTime.UtcNow,
-            NextAttemptAt = DateTime.UtcNow
+            CreatedAt = now,
+            NextAttemptAt = now
         };
     }
 }

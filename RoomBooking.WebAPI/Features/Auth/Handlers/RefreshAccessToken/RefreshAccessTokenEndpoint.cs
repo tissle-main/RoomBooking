@@ -30,24 +30,4 @@ public static class RefreshAccessTokenEndpoint
         route.Produces<RefreshAccessTokenResponse>(StatusCodes.Status200OK);
         route.AddRefreshAccessTokenProductionProblems();
     }
-    public static async ValueTask<HttpResponseMessage> SendRefreshAccessTokenAsync(
-        this HttpClient httpClient,
-        CancellationToken cancellationToken
-    )
-    {
-        return await httpClient.PutAsync(UrlPath, null, cancellationToken);
-    }
-    public static async ValueTask<(HttpResponseMessage Message, RefreshAccessTokenResponse? Response)> SendRefreshAccessTokenAsync2(
-        this HttpClient httpClient,
-        CancellationToken cancellationToken
-    )
-    {
-        HttpResponseMessage message = await httpClient.SendRefreshAccessTokenAsync(cancellationToken);
-        if(message.IsSuccessStatusCode)
-        {
-            RefreshAccessTokenResponse? response = await message.Content.ReadFromJsonAsync<RefreshAccessTokenResponse>(cancellationToken);
-            return (message, response);
-        }
-        return (message, null);
-    }
 }

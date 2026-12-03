@@ -31,12 +31,4 @@ public static class RegisterUserEndpoint
         route.Produces(StatusCodes.Status204NoContent);
         route.AddRegisterUserProductionProblems();
     }
-    public static async ValueTask<HttpResponseMessage> SendRegisterUserAsync(
-        this HttpClient httpClient,
-        RegisterUserCommand command,
-        CancellationToken cancellationToken
-    )
-    {
-        return await httpClient.PostAsJsonAsync(UrlPath, command, cancellationToken);
-    }
 }

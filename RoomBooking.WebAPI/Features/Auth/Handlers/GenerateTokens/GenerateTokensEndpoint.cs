@@ -30,26 +30,4 @@ public static class GenerateTokensEndpoint
         route.Produces<GenerateTokensResponse>(StatusCodes.Status200OK);
         route.AddGenerateTokensProductionProblems();
     }
-    public static async ValueTask<HttpResponseMessage> SendGenerateTokensAsync(
-        this HttpClient httpClient,
-        UserEntity user,
-        CancellationToken cancellationToken
-    )
-    {
-        return await httpClient.PostAsJsonAsync(UrlPath, user, cancellationToken);
-    }
-    public static async ValueTask<(HttpResponseMessage Message, GenerateTokensResponse? Response)> SendGenerateTokensAsync2(
-        this HttpClient httpClient,
-        UserEntity user,
-        CancellationToken cancellationToken
-    )
-    {
-        HttpResponseMessage message = await httpClient.SendGenerateTokensAsync(user, cancellationToken);
-        if(message.IsSuccessStatusCode)
-        {
-            GenerateTokensResponse? response = await message.Content.ReadFromJsonAsync<GenerateTokensResponse>(cancellationToken);
-            return (message, response);
-        }
-        return (message, null);
-    }
 }

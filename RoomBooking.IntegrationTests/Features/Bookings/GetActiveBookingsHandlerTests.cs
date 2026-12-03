@@ -1,4 +1,4 @@
-﻿using Bogus;
+﻿using RoomBooking.Testing;
 using System.Net;
 using TUnit.Assertions.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -6,30 +6,21 @@ using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Bookings.Dtos;
-using RoomBooking.IntegrationTests.Features.Auth;
-using RoomBooking.IntegrationTests.Features.Rooms;
 using RoomBooking.WebAPI.Features.Bookings.GetActiveBookings;
 
 namespace RoomBooking.IntegrationTests.Features.Bookings;
 
-[DependsOn<RoomSeedingTests>]
-[DependsOn<LoginUserHandlerTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
 {
     private static DateOnly TestDay { get; } = new(2030, 1, 3);
-    private static DateTime ExpiredPaymentAt { get; } = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static DateTime ActivePaymentExpiresAt { get; } = new(2099, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private async ValueTask<(UserEntity CurrentUser, UserEntity OtherUser, Guid RoomId)> CreateAuthenticatedRoomAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity User, string Password)[] users = (await thisApp.AddUsers2Async(cancellationToken, min: 2, max: 2)).ToArray();
+        (UserEntity User, string Password)[] users = await thisApp.AddUsersAsync(2, cancellationToken);
         await thisApp.AuthenticateAsAsync(users[0].User, users[0].Password, cancellationToken);
-        Guid roomId = await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            return await db.Rooms.Select(r => r.Id).FirstAsync(cancellationToken);
-        });
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
         return (users[0].User, users[1].User, roomId);
     }
     private async ValueTask<BookingEntity> SeedBookingAsync(
@@ -43,28 +34,13 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         bool cancelled = false
     )
     {
-        return await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            Faker<BookingEntity> faker = new Faker<BookingEntity>().Valid(roomId)
-                .WithUserId(userId)
-                .WithBookingPeriod(startTime, endTime)
-                .WithPaymentState(paymentState);
-            if(pendingPaymentExpiresAt is DateTime expiresAt)
-            {
-                faker.WithPendingPaymentExpiresAt(expiresAt);
-            }
-            if(cancelled)
-            {
-                faker.Cancelled();
-            }
-            List<BookingEntity> seeded = await faker.SeedDatabaseAsync(db, cancellationToken, min: 1, max: 1);
-            return seeded.Single();
-        });
+        BookingEntity booking = TestBookings.Create(roomId, userId, startTime, endTime, paymentState, pendingPaymentExpiresAt, cancelled);
+        return await thisApp.AddBookingAsync(booking, cancellationToken);
     }
     private async ValueTask<IBookingDto[]> GetBookingsForDayAsync(Guid roomId, DateOnly day, CancellationToken cancellationToken)
     {
         GetActiveBookingsQuery query = new(roomId, day);
-        (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookings2(query, cancellationToken);
+        (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookingsAndReadAsync(query, cancellationToken);
         using(message)
         {
             await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
@@ -81,10 +57,25 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         GetActiveBookingsQuery query = new(Guid.NewGuid(), TestDay);
 
         //Act
-        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookings(query, cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
 
         //Assert
         await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+    }
+
+    [Test]
+    public async ValueTask Handler_ShouldFail_WhenRoomNotFound(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+        GetActiveBookingsQuery query = new(Guid.NewGuid(), TestDay);
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
+
+        //Assert
+        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -147,7 +138,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
                 start.AddHours(2.5),
                 cancellationToken,
                 BookingPaymentState.PendingPayment,
-                ActivePaymentExpiresAt
+                TestBookings.ActivePaymentExpiresAt
             )
         );
         await SeedBookingAsync(
@@ -157,7 +148,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
             start.AddHours(3.5),
             cancellationToken,
             BookingPaymentState.PendingPayment,
-            ExpiredPaymentAt
+            TestBookings.ExpiredPaymentAt
         );
         await SeedBookingAsync(
             context.RoomId,

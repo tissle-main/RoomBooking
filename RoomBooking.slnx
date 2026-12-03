@@ -4,6 +4,7 @@
   <Project Path="RoomBooking.IntegrationTests/RoomBooking.IntegrationTests.csproj" />
   <Project Path="RoomBooking.PaymentSimulator/RoomBooking.PaymentSimulator.csproj" />
   <Project Path="RoomBooking.ServiceDefaults/RoomBooking.ServiceDefaults.csproj" />
+  <Project Path="RoomBooking.Testing/RoomBooking.Testing.csproj" />
   <Project Path="RoomBooking.UnitTests/RoomBooking.UnitTests.csproj" />
   <Project Path="RoomBooking.WebAPI/RoomBooking.WebAPI.csproj" />
 </Solution>

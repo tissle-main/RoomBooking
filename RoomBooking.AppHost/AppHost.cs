@@ -8,13 +8,13 @@ IDistributedApplicationBuilder builder = DistributedApplication.CreateBuilder(ar
 AppHostSettings settings = AppHostSettings.FromConfiguration(builder.Configuration);
 
 IResourceBuilder<SqlServerServerResource> sqlserver = builder.AddSqlServer(AppHostResources.SqlServer).WithLifetime(ContainerLifetime.Persistent);
-IResourceBuilder<SqlServerDatabaseResource> appdb = sqlserver.AddDatabase(AppHostResources.AppDatabase);
+IResourceBuilder<SqlServerDatabaseResource> appdb = sqlserver.AddDatabase(AppHostResources.AppDatabase, settings.Database.Name);
 sqlserver.WithDbGate(dbGate => dbGate.WithLifetime(ContainerLifetime.Persistent), AppHostResources.DbGate);
 IResourceBuilder<MailPitContainerResource> mailpit = builder.AddMailPit(
     AppHostResources.Mailpit,
     httpPort: settings.Mailpit.HttpPort,
     smtpPort: settings.Mailpit.SmtpPort
-).WithLifetime(ContainerLifetime.Persistent);
+).WithLifetime(settings.Mailpit.Persistent ? ContainerLifetime.Persistent : ContainerLifetime.Session);
 IResourceBuilder<DotnetProjectResource> webapi = builder.AddDotnetProject(AppHostResources.WebAPI, "..\\RoomBooking.WebAPI");
 IResourceBuilder<DotnetProjectResource> paymentSimulator = builder.AddDotnetProject(AppHostResources.PaymentSimulator, "..\\RoomBooking.PaymentSimulator");
 IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(

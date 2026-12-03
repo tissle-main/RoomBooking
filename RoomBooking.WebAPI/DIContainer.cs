@@ -3,6 +3,7 @@ using RoomBooking.Data;
 using System.Collections.Frozen;
 using RoomBooking.WebAPI.Features;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.WebAPI.Features.Auth;
 using RoomBooking.WebAPI.Features.Rooms;
@@ -43,6 +44,8 @@ public static class DIContainer
     }
     public static void AddFeatureServices(this WebApplicationBuilder builder)
     {
+        //Every feature reads the current time from TimeProvider, so tests can replace the clock.
+        builder.Services.TryAddSingleton(TimeProvider.System);
         foreach(FeatureProvider feature in Features)
         {
             feature.AddServices(builder);

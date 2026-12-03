@@ -15,7 +15,6 @@
 
 	<ItemGroup>
 		<PackageReference Include="Aspire.Microsoft.EntityFrameworkCore.SqlServer" Version="17.0.0" />
-		<PackageReference Include="Bogus" Version="35.6.5" />
 		<PackageReference Include="ErrorOr" Version="2.1.1" />
 		<PackageReference Include="Facet" Version="6.7.0" />
 		<PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
@@ -43,6 +42,11 @@
 
 	<ItemGroup>
 	  <Folder Include="Features\Bookings\PayForBooking\" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="RoomBooking.UnitTests" />
+		<InternalsVisibleTo Include="RoomBooking.IntegrationTests" />
 	</ItemGroup>
 
 </Project>

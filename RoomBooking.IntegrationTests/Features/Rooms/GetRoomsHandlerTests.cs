@@ -1,10 +1,11 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using RoomBooking.Testing;
+using RoomBooking.Data.Entities.Rooms;
+using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Rooms.Dtos;
 using RoomBooking.WebAPI.Features.Rooms.GetRooms;
 
 namespace RoomBooking.IntegrationTests.Features.Rooms;
 
-[DependsOn<RoomSeedingTests>]
 [ClassDataSource<AppFixture>(Shared = SharedType.PerTestSession)]
 public sealed class GetRoomsHandlerTests(AppFixture thisApp)
 {
@@ -13,16 +14,18 @@ public sealed class GetRoomsHandlerTests(AppFixture thisApp)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
+        RoomEntity[] addedRooms =
+        [
+            await thisApp.AddRoomAsync(isFree: true, cancellationToken),
+            await thisApp.AddRoomAsync(isFree: false, cancellationToken)
+        ];
 
         //Act
-        RoomDto[]? rooms = await thisApp.HttpClient.SendGetRoomsRequest(cancellationToken);
-        await Assert.That(rooms).IsNotNull();
+        RoomDto[]? rooms = await thisApp.HttpClient.GetRoomsAsync(cancellationToken);
 
         //Assert
-        await thisApp.ExecuteDbContextAsync(async db =>
-        {
-            RoomDto[] expectedRooms = await db.Rooms.AsNoTracking().Select(RoomDto.Projection).ToArrayAsync(cancellationToken);
-            await Assert.That(rooms).IsEquivalentTo(expectedRooms);
-        });
+        await Assert.That(rooms).IsNotNull();
+        RoomDto[] expectedRooms = addedRooms.Select(RoomDto.Projection.Compile()).ToArray();
+        await Assert.That(rooms).IsEquivalentTo(expectedRooms);
     }
 }
