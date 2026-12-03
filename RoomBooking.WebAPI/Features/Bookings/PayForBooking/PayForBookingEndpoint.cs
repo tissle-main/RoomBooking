@@ -31,6 +31,7 @@ public static class PayForBookingEndpoint
         builder.ProducesProblem(StatusCodes.Status400BadRequest);
         builder.ProducesProblem(StatusCodes.Status404NotFound);
         builder.ProducesProblem(StatusCodes.Status409Conflict);
+        //422 also covers a currency without an exchange rate to EUR (ExchangeRate.UnsupportedCurrency).
         builder.AddValidationBehaviorProductionProblems();
         builder.AddAuthorizedBehaviorProductionProblems();
         builder.RequireAuthorization();

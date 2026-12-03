@@ -10,6 +10,12 @@ public sealed class PaymentAttemptEntity
     public string? ProviderPaymentId { get; set; }
     public decimal Amount { get; set; }
     public string Currency { get; set; } = "";
+    //Conversion to the accounting currency (EUR), fixed when the attempt is created: AmountTarget = Round(Amount * ExchangeRate, 2),
+    //where ExchangeRate is the number of EUR per 1 unit of Currency (1 for a payment in EUR).
+    public decimal AmountTarget { get; set; }
+    public decimal ExchangeRate { get; set; }
+    public DateOnly ExchangeRateDate { get; set; }
+    public string ExchangeRateSource { get; set; } = "";
     public PaymentAttemptStatus Status { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? CompletedAt { get; set; }

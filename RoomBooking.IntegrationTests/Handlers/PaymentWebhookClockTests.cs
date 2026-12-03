@@ -12,6 +12,7 @@ using RoomBooking.Data.Entities.EmailOutbox;
 using RoomBooking.IntegrationTests.Seeders;
 using RoomBooking.WebAPI.Features.Email.Options;
 using RoomBooking.WebAPI.Features.Email.Services;
+using RoomBooking.WebAPI.Features.ExchangeRates.Services;
 using RoomBooking.WebAPI.Features.Payment.Webhook;
 using MsOptions = Microsoft.Extensions.Options.Options;
 
@@ -86,6 +87,10 @@ public sealed class PaymentWebhookClockTests(AppFixture thisApp)
             ProviderPaymentId = $"pay_{Guid.NewGuid():N}",
             CreatedAt = TestClock.Start.UtcDateTime
         };
+        new CurrencyConversion(
+            TestCommands.Price, TestCommands.Currency, "EUR", 0.02m, TestExchangeRateProvider.RateDate,
+            TestExchangeRateProvider.SourceName, CurrencyConversion.Calculate(TestCommands.Price, 0.02m)
+        ).ApplyTo(attempt);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             await db.PaymentAttempts.AddAsync(attempt, cancellationToken);

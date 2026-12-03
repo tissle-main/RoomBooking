@@ -14,6 +14,7 @@ using RoomBooking.WebAPI.Features.Email;
 using RoomBooking.WebAPI.Behaviors.Validation;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.EndpointExplorer;
+using RoomBooking.WebAPI.Features.ExchangeRates;
 
 namespace RoomBooking.WebAPI;
 
@@ -26,6 +27,7 @@ public static class DIContainer
         new RoomFeatureProvider(),
         new BookingFeatureProvider(),
         new PaymentFeatureProvider(),
+        new ExchangeRateFeatureProvider(),
         new EmailFeatureProvider()
     ];
 

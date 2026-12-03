@@ -25,7 +25,7 @@
 ## 1. Архітектура і конвеєр запиту
 
 - ASP.NET Core Minimal API + Mediator (source-generated, `Scoped`) + ErrorOr + FluentValidation + EF Core (SQL Server) + ASP.NET Identity.
-- Функціональність розбита на «фічі» (`FeatureProvider`), які реєструються в такому порядку: Serilog → Auth → EndpointExplorer → Rooms → Bookings → Payment → Email ([DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)).
+- Функціональність розбита на «фічі» (`FeatureProvider`), які реєструються в такому порядку: Serilog → Auth → EndpointExplorer → Rooms → Bookings → Payment → ExchangeRates → Email ([DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)).
 - Оркестрація — .NET Aspire (`RoomBooking.AppHost`): SQL Server, Mailpit (SMTP), WebAPI, PaymentSimulator.
 
 ### Порядок обробки HTTP-запиту
@@ -102,7 +102,11 @@ HTTPS redirection
 | `BookingId` | Guid | FK → Booking, cascade, індекс; **фільтрований unique index** `IX_PaymentAttempts_BookingId_Pending` (`WHERE [Status] = 0`) — не більше однієї `Pending`-спроби на бронювання |
 | `ProviderPaymentId` | string? | ≤ 100, **unique index** (NULL допускається до відповіді провайдера, а також після тайм-ауту провайдера — до відновлення спроби, див. 7.1) |
 | `Amount` | decimal(18,2) | required |
-| `Currency` | string | required, ≤ 3 |
+| `Currency` | string | required, ≤ 3. Валюта, в якій провайдер списує `Amount` |
+| `AmountTarget` | decimal(18,2) | required. Облікова сума в EUR (`PaymentAccounting.Currency`), зафіксована при створенні спроби (див. 7.3) |
+| `ExchangeRate` | decimal(28,12) | required. Курс «1 `Currency` = `ExchangeRate` EUR»; для EUR — `1` |
+| `ExchangeRateDate` | date | required. Дата курсу з відповіді провайдера курсів (може бути раніше за дату платежу — вихідні, свята); для EUR — дата створення спроби (UTC) |
+| `ExchangeRateSource` | string(50) | required. `Frankfurter:blended`, `Frankfurter:{providers}`, `Fixed` або `Identity` (EUR) |
 | `Status` | enum | `Pending=0`, `Succeeded=1`, `Failed=2` |
 | `CreatedAt`, `CompletedAt` | DateTime / DateTime? | |
 | `FailureReason` | string? | ≤ 1000 |
@@ -246,6 +250,8 @@ stateDiagram-v2
 | `Payment.WebhookSignatureInvalid` | Unauthorized → 401 | webhook |
 | `Payment.WebhookPayloadInvalid` | Validation → 422 | webhook |
 | `Payment.ConcurrentUpdate` | Conflict → 409 | webhook |
+| `ExchangeRate.UnsupportedCurrency` | Validation → 422 (ключ `currency`) | pay (для валюти немає курсу до облікової валюти) |
+| `ExchangeRate.ProviderUnavailable` | Failure → 400 | pay (курс не отримано: провайдер курсів недоступний, тайм-аут, неочікувана відповідь) |
 | `Email.SmtpNotConfigured`, `Email.DeliveryFailed` | — | лише внутрішньо, у `EmailOutbox.LastError` |
 
 > JSON-серіалізація enum-ів — **числами** (`JsonStringEnumConverter` не підключено).
@@ -383,7 +389,7 @@ stateDiagram-v2
 
 Тіло: `{ "bookingId": Guid, "price": decimal, "currency": string }`
 
-**Валідація (422):** `price ≥ 0`; `currency` не порожня і рівно 3 символи (без перевірки ISO-4217).
+**Валідація (422):** `price ≥ 0`; `currency` — рівно 3 великі латинські літери (`^[A-Z]{3}$`). Чи є для валюти курс, перевіряє провайдер курсів (крок 5c, `422 ExchangeRate.UnsupportedCurrency`).
 
 > **Сума і валюта задаються клієнтом** — сервер не має ціни кімнати й ніяк не звіряє суму.
 
@@ -397,16 +403,16 @@ stateDiagram-v2
 | 4 | період бронювання не зайнятий **іншим** активним бронюванням (`OccupyingPeriodOf`, див. 2.2) — після `PaymentFailed` його міг забронювати інший користувач | інакше `409 Booking.SlotTaken`, спроба не створюється |
 | 5 | шукається `Pending`-спроба бронювання: | |
 | 5a | є, і в неї вже є `ProviderPaymentId` — платіж зареєстровано у провайдера | `409 Payment.InProgress` |
-| 5b | є, але без `ProviderPaymentId` — попередній виклик провайдера завершився тайм-аутом, розривом з'єднання чи падінням процесу, або паралельний запит ще чекає відповіді | **відновлення**: крок 7 для цієї спроби (з її `Amount`/`Currency`, не з нового запиту) |
-| 5c | немає | крок 6 |
-| 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}`, `booking.PaymentState = PendingPayment`, **SaveChanges** (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Якщо паралельний запит (подвійне натискання) зберіг свою спробу першим — unique violation (SQL 2627/2601) на `IX_PaymentAttempts_BookingId_Pending`: контекст очищається, бронювання й `Pending`-спроба перечитуються, і запит продовжує зі **збереженою** спробою (5a/5b). Якщо її вже немає (провайдер відхилив) — `409 Payment.InProgress` | |
+| 5b | є, але без `ProviderPaymentId` — попередній виклик провайдера завершився тайм-аутом, розривом з'єднання чи падінням процесу, або паралельний запит ще чекає відповіді | **відновлення**: крок 7 для цієї спроби (з її `Amount`/`Currency` і зафіксованою `AmountTarget`, не з нового запиту; курс заново не запитується) |
+| 5c | немає → конвертація в облікову валюту EUR (див. 7.3): для `EUR` курс не запитується; інакше курс береться у провайдера курсів. Якщо курсу немає, нічого не зберігається і провайдер оплати не викликається | `422 ExchangeRate.UnsupportedCurrency` / `400 ExchangeRate.ProviderUnavailable`; інакше крок 6 |
+| 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}` з полями конвертації (`AmountTarget`, `ExchangeRate`, …), `booking.PaymentState = PendingPayment`, **SaveChanges** (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Якщо паралельний запит (подвійне натискання) зберіг свою спробу першим — unique violation (SQL 2627/2601) на `IX_PaymentAttempts_BookingId_Pending`: контекст очищається, бронювання й `Pending`-спроба перечитуються, і запит продовжує зі **збереженою** спробою (5a/5b). Якщо її вже немає (провайдер відхилив) — `409 Payment.InProgress` | |
 | 7 | виклик провайдера `CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency)`; `attempt.Id` — `Idempotency-Key`, тож повтор для тієї ж спроби повертає той самий платіж провайдера | |
 | 8a | тайм-аут провайдера → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` |
 | 8b | інша помилка провайдера → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
 | 8c | успіх → `attempt.ProviderPaymentId = …`; SaveChanges | `202 Accepted` |
 | 9 | якщо SaveChanges кроку 8 ловить `DbUpdateConcurrencyException` (`RowVersion`: паралельний запит відновив ту саму спробу і зберіг першим) — спроба перечитується; той самий `ProviderPaymentId` → `202` з ним, інакше — помилка провайдера або `409 Payment.InProgress` | |
 
-Відповідь `202`: `{ "attemptId": Guid, "providerPaymentId": string, "status": 0 }` (`0 = Pending`). Остаточний результат приходить пізніше webhook-ом; клієнт **не має ендпоінта**, щоб дізнатися статус оплати/бронювання.
+Відповідь `202`: `{ "attemptId": Guid, "providerPaymentId": string, "status": 0, "amount": 100, "currency": "USD", "amountTarget": 80.00, "targetCurrency": "EUR", "exchangeRate": 0.8, "exchangeRateDate": "2026-12-01" }` (`0 = Pending`). Списується `amount` у `currency`; `amountTarget` — лише облікова сума в `targetCurrency`. Остаточний результат приходить пізніше webhook-ом; клієнт **не має ендпоінта**, щоб дізнатися статус оплати/бронювання.
 
 **Паралельні та повторні запити** для одного бронювання:
 
@@ -427,6 +433,21 @@ stateDiagram-v2
 - Не-2xx, відсутній `paymentId` у відповіді або `HttpRequestException` → `Payment.ProviderUnavailable`.
 - Тайм-аут — `TimeoutRejectedException` (resilience-обробник) або `OperationCanceledException`/`TaskCanceledException` (`HttpClient.Timeout`), коли токен запиту **не** скасовано → `Payment.ProviderTimeout`. Скасування токена запиту (клієнт обірвав з'єднання) не перехоплюється.
 - Помилка десеріалізації (`JsonException`) не перехоплюється → 500.
+
+### 7.3 Конвертація в облікову валюту (EUR)
+
+Клієнт платить у своїй валюті: провайдер оплати отримує `Amount`/`Currency` з запиту. Бухгалтерія веде облік у EUR (`PaymentAccounting.Currency`), тому при створенні спроби (крок 5c/6 у 7.1) сума один раз конвертується в EUR, і результат з усіма вхідними даними зберігається на `PaymentAttempt`.
+
+- **Сервіс конвертації** від EUR не залежить: `ICurrencyConverter.ConvertAsync(amount, from, to)` працює для будь-якої пари; хендлер оплати передає `to = PaymentAccounting.Currency`. Поки облікова валюта завжди EUR, вона на спробі не зберігається. Якщо облік перейде на іншу валюту, це робиться одним релізом: міграція додає колонку `TargetCurrency` і заповнює наявні рядки значенням `EUR` (`defaultValue: "EUR"`), `CurrencyConversion.ApplyTo` її записує, `PayForBookingResponse.From` читає, і лише тоді змінюється `PaymentAccounting.Currency`. Міграції застосовуються на старті API, тож спроба в новій валюті не збережеться без колонки. Далі суми `AmountTarget` треба групувати за `TargetCurrency`.
+- **Формула:** `AmountTarget = Round(Amount × ExchangeRate, 2, MidpointRounding.AwayFromZero)` — одна для всіх валют. Курс — «1 `Currency` = `ExchangeRate` EUR». Перед розрахунком курс округлюється до 12 знаків (масштаб колонки), тож перерахунок зі збережених полів (`CurrencyConversion.Recalculate(attempt)`) дає рівно збережену суму. Приклад: 1 EUR = 1,25 USD ⇒ 1 USD = 0,8 EUR, 100 USD → 80,00 EUR.
+- **Та сама валюта** (платіж в EUR): `ExchangeRate = 1`, `ExchangeRateSource = Identity`; провайдер курсів **не викликається**.
+- **Фіксація:** курс береться лише для нової спроби. Відновлення спроби після тайм-ауту і webhook поля конвертації не змінюють, тож зміна курсу між pay і webhook не впливає на `AmountTarget`.
+- **Провайдер курсів** (`IExchangeRateProvider.GetRateAsync(from, to)` → «1 `from` = `Rate` `to`») обирається `ExchangeRates:Provider` (невідоме значення → виняток на старті):
+  - `Frankfurter` (за замовчуванням) — `GET {ExchangeRates:Frankfurter:BaseUrl}/v2/rate/{from}/{to}` (база `https://api.frankfurter.dev`), відповідь `{"date","base","quote","rate"}`. Без `ExchangeRates:Frankfurter:Providers` — усереднений курс Frankfurter (`Frankfurter:blended`, підтримує UAH); з ним — `?providers=…` (напр. `ecb`). `404`/`422` → `ExchangeRate.UnsupportedCurrency`; інший не-2xx, `HttpRequestException`, `JsonException`, тайм-аут, відповідь без дати/з курсом ≤ 0/з іншою парою валют → `ExchangeRate.ProviderUnavailable`. HTTP-клієнт проходить стандартний resilience-обробник (повтори, тайм-аути). Frankfurter віддає ~5 значущих цифр (`1 IDR = 0.000050018 EUR`), тому колонка курсу — `decimal(28,12)`.
+  - `Fixed` — курси до базової валюти `ExchangeRates:Fixed:BaseCurrency` (def `EUR`) з `ExchangeRates:Fixed:Rates:{CUR}`, для інших пар — крос-курс `Rates[to] / Rates[from]`; дата — `ExchangeRates:Fixed:RateDate`; валюта без курсу → `ExchangeRate.UnsupportedCurrency`. Використовується в автотестах (`USD = 1.25`, `UAH = 50`).
+- Курс, що після округлення до 12 знаків дорівнює 0, → `ExchangeRate.ProviderUnavailable`.
+- Усереднений курс Frankfurter — розрахунковий, не офіційний фіксинг, і може уточнюватися кілька днів; оскільки курс фіксується на спробі, ці уточнення збережену суму не змінюють.
+- Поля конвертації обов'язкові (`NOT NULL`): спроба без курсу не створюється. Міграція `AddPaymentCurrencyConversion` заповнює наявні рядки значеннями за замовчуванням (`0`, `''`, `0001-01-01`) — до стабільного релізу таких спроб у робочих базах немає.
 
 ---
 
@@ -552,6 +573,7 @@ flowchart TD
 | `Jwt` | `Issuer`, `Audience`, `Key`, `ExpireMinutes` | required, на старті |
 | `RefreshToken` | `ExpireDays` | required, на старті |
 | `Payment` | `Provider` (`Simulator`), `WebhookSecret` (≥16), `WebhookToleranceSeconds` (1..3600, def 300), `SimulatorBaseUrl` | DataAnnotations, на старті |
+| `ExchangeRates` | `Provider` (`Frankfurter` \| `Fixed`, def `Frankfurter`), `Frankfurter:BaseUrl` (def `https://api.frankfurter.dev`), `Frankfurter:Providers`, `Fixed:BaseCurrency` (def `EUR`, `^[A-Z]{3}$`), `Fixed:Rates:{CUR}`, `Fixed:RateDate` | DataAnnotations, на старті; невідомий `Provider` → виняток |
 | `Email:Smtp` | див. 9.3 | без валідації (непрацюючий SMTP = листи не йдуть) |
 | `Email:Support` | `Address` | формат email, на старті; порожнє допустимо |
 | ConnectionStrings | `appdb` (SQL Server), `mailpit` | |
@@ -611,6 +633,7 @@ flowchart TD
 18. ✅ Зміни стану спроби, бронювання, лист і запис події — атомарні (одна транзакція `SaveChanges`).
 19. ✅ Webhook без валідного підпису і свіжого timestamp не змінює стан.
 20. ✅ Success після прострочення холду або для періоду, який зайняв інший, не підтверджує бронювання і (за наявності адреси) створює рівно один лист підтримці.
+20a. ✅ `AmountTarget` і курс фіксуються один раз при створенні спроби і далі не змінюються; спроба без курсу не створюється і не передається провайдеру оплати.
 
 **Email**
 21. ✅ Лист потрапляє в outbox у тій же транзакції, що й бізнес-зміна (transactional outbox).
