@@ -8,12 +8,16 @@ namespace RoomBooking.WebAPI.Features.Payment.Export.Services;
 /// Writes the payment export as RFC 4180 CSV that does not depend on any locale: comma separator, CRLF line ends, a dot as the
 /// decimal separator, amounts with 2 decimals, rates with 12, times in ISO 8601 UTC, flags as <c>true</c>/<c>false</c>, in UTF-8
 /// without a byte order mark.
+/// An amount in EUR that is not known (an older payment in another currency, made before rates were stored) is written as
+/// <see cref="Unknown"/> in both <c>exchange_rate</c> and <c>amount_eur</c>, never as a number.
 /// The header is always written, so a day without payments gives a file with the header only.
 /// </summary>
 public sealed class CsvPaymentExportWriter : IPaymentExportWriter
 {
     public const string LineEnd = "\r\n";
     public const string ConfirmedAtFormat = "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'";
+    /// <summary>The value of <c>exchange_rate</c> and <c>amount_eur</c> when the payment's amount in EUR is unknown.</summary>
+    public const string Unknown = "unknown";
 
     public static IReadOnlyList<string> Header { get; } = [
         "payment_id",
@@ -56,9 +60,9 @@ public sealed class CsvPaymentExportWriter : IPaymentExportWriter
     }
     #endregion
 
-    private static string FormatDecimal(decimal value, int decimals)
+    private static string FormatDecimal(decimal? value, int decimals)
     {
-        return value.ToString($"F{decimals}", CultureInfo.InvariantCulture);
+        return value?.ToString($"F{decimals}", CultureInfo.InvariantCulture) ?? Unknown;
     }
 
     private static void AppendLine(StringBuilder csv, IReadOnlyList<string> fields)

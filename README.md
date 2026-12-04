@@ -193,9 +193,11 @@ The file is written by the `IPaymentExportWriter` service, registered as `CsvPay
 | `confirmed_at_utc` | `2020-01-15T09:30:00.0000000Z` | `PaymentAttempts.CompletedAt`, ISO 8601 UTC |
 | `amount` | `100.00` | the amount charged, in `currency` |
 | `currency` | `USD` | |
-| `exchange_rate` | `0.800000000000` | EUR per 1 unit of `currency`, 12 decimals |
-| `amount_eur` | `80.00` | `AmountTarget`, fixed when the payment was created |
+| `exchange_rate` | `0.800000000000` | EUR per 1 unit of `currency`, 12 decimals; `unknown` when the rate was never stored (see below) |
+| `amount_eur` | `80.00` | `AmountTarget`, fixed when the payment was created; `unknown` when the rate was never stored (see below) |
 | `late_payment` | `false` | `true` when the payment was confirmed after the booking's 15-minute payment hold had ended (`Bookings.PendingPaymentExpireAt <= CompletedAt`, the same rule the webhook uses): the booking was not confirmed, support got the `Запізніла оплата бронювання` email, and the money has to be refunded. A payment for a period taken by another booking is not marked here. |
+
+**Payments made before rates were stored.** Migration `AddPaymentCurrencyConversion` gave older attempts a rate of `0` and an amount in EUR of `0.00`, which an export would show as a real amount. Migration `FillLegacyPaymentConversion` fixes them: an older payment in EUR gets the rate `1`, `AmountTarget` = `Amount` and the source `Identity`, as a new one does; for an older payment in another currency the rate of its day is unknown, so its four conversion columns are `NULL` (`ExchangeRateSource IS NULL` marks such a row) and the export writes `unknown` in `exchange_rate` and `amount_eur`. A check constraint keeps the four columns either all filled or all `NULL`. Before summing `amount_eur`, leave out or convert the `unknown` rows yourself.
 
 ### Control dataset
 
