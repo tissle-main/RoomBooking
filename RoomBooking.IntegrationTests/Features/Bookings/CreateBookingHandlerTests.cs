@@ -28,7 +28,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(command, cancellationToken);
         using(message)
         {
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         }
         BookingEntity stored = await thisApp.ExecuteDbContextAsync(async db => await db.Bookings.AsNoTracking().SingleAsync(cancellationToken));
         await Assert.That(BookingDto.FromSource(stored)).IsEquivalentTo(booking);
@@ -101,7 +101,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     [Test]
@@ -122,7 +122,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     [Test]
@@ -142,7 +142,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(roomId), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     [Test]
@@ -172,7 +172,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(roomId), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     [Test]
@@ -186,7 +186,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(Guid.NewGuid()), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -200,7 +200,7 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     /// <summary>
@@ -217,6 +217,6 @@ public sealed class CreateBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
     }
 }

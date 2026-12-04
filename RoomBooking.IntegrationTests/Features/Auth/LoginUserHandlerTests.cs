@@ -23,7 +23,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         (HttpResponseMessage message, LoginUserResponse? response) = await thisApp.HttpClient.SendLoginUserAndReadAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(response).IsNotNull();
         await Assert.That(response!.User.Email).IsEqualTo(command.Email);
         await thisApp.ExecuteDbContextAsync(async db =>
@@ -47,7 +47,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -62,7 +62,7 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.BadRequest);
     }
 
     /// <summary>
@@ -79,6 +79,6 @@ public sealed class LoginUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendLoginUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
     }
 }

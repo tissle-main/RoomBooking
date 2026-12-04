@@ -59,7 +59,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(booking).IsNotNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {
@@ -99,7 +99,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(item => item.Id == bookingId, cancellationToken);
@@ -124,7 +124,7 @@ public sealed class ExpiredPaymentBookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(booking).IsNotNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {

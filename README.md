@@ -21,7 +21,7 @@ dotnet user-secrets set "Jwt:ExpireMinutes" "15"
 dotnet user-secrets set "RefreshToken:ExpireDays" "7"
 ```
 
-Run the commands from the repository root. User secrets are for local development; use a secure configuration provider for deployed environments. Keep the signing key private and use a strong, randomly generated value.
+Run the commands from the repository root. The tests do not need these secrets: in the `Testing` environment the AppHost passes test-only `Jwt` and `RefreshToken` values from `RoomBooking.AppHost/appsettings.Testing.json` to the Web API. The Web API adds its user secrets last (`Program.cs`), so on a machine that has them they take precedence over those values. User secrets are for local development; use a secure configuration provider for deployed environments. Keep the signing key private and use a strong, randomly generated value.
 
 ## Database console
 
@@ -263,12 +263,33 @@ The refresh token is stored in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
 
 ## Run tests
 
-The solution has separate unit and integration test projects. Run them from the repository root:
+The solution has separate unit and integration test projects (TUnit on Microsoft.Testing.Platform, so they run with `dotnet run`).
+
+### From a clean clone
+
+Requirements: the .NET SDK from `global.json` (11.0.100 or a later 11.0 feature band) and a running Docker or Podman. No user secrets are needed: the `Testing` configuration of the AppHost (`RoomBooking.AppHost/appsettings.Testing.json`) gives the Web API test-only JWT settings, fixed exchange rates, the local payment simulator and its own Mailpit, so the tests call no public API and no real payment account.
 
 ```powershell
-dotnet run --project .\RoomBooking.UnitTests\RoomBooking.UnitTests.csproj
-dotnet run --project .\RoomBooking.IntegrationTests\RoomBooking.IntegrationTests.csproj
+git clone https://github.com/tissle-main/RoomBooking.git
 ```
+
+```powershell
+cd RoomBooking
+```
+
+```powershell
+dotnet build RoomBooking.slnx -c Release
+```
+
+```powershell
+dotnet run --project .\RoomBooking.UnitTests -c Release --no-build -- --report-trx --results-directory .\TestResults\unit
+```
+
+```powershell
+dotnet run --project .\RoomBooking.IntegrationTests -c Release --no-build -- --report-trx --results-directory .\TestResults\integration
+```
+
+The first integration run downloads the SQL Server and Mailpit images, which takes a few minutes. Each run writes a `.trx` file and an HTML report to the given `--results-directory`; the console shows every failed test with its name, the expected and the actual value. To run one class or one test, add a filter, for example `--treenode-filter "/*/*/LoginUserHandlerTests/*"`.
 
 The integration tests start the Aspire AppHost with the `Testing` launch profile and require Docker or Podman to be running. They clear the database and Mailpit before every test, so `appsettings.Testing.json` keeps them away from local data: they use their own database (`appdb_tests`) in the shared SQL Server container, and their own Mailpit container on ports `8026` (web UI) and `1026` (SMTP), which is removed when the run ends.
 
@@ -277,3 +298,40 @@ The Web API under test uses the `Fixed` exchange rate provider (1 EUR = 1.25 USD
 Test data comes from the `RoomBooking.Testing` project: fixed valid values (`TestUsers`, `TestCommands`, `TestBookings`) and `HttpClient` helpers for each endpoint. A test changes only the value it checks, for example `TestCommands.RegisterUser(password: TestUsers.PasswordWithoutDigits)`.
 
 The Web API reads the current time only from `TimeProvider`. Tests in `RoomBooking.IntegrationTests/Handlers` run handlers and the email outbox worker in the test process with a `FakeTimeProvider` (`TestClock`) against the test database, so time rules are checked at exact moments, such as the end of the 15-minute payment hold or the next email retry.
+
+### What a failed test shows
+
+Integration tests check HTTP answers with `ShouldHaveStatusAsync` and webhook deliveries with `ShouldHaveWebhookStatusAsync` (`RoomBooking.IntegrationTests/Assertions/HttpAssertions.cs`). When the status is wrong, the failure names the request and includes what the application returned, for example:
+
+```
+failed Handler_ShouldCreateRefreshToken (832ms)
+  TUnit.Engine.Exceptions.TestFailedException: [Test Failure] AssertionException: Expected to be equal to Created, because POST /api/auth/login returned 200 OK, response body: {"user":{"email":"user-…@example.test"},"accessToken":"eyJ…"}
+  but received OK
+```
+
+### Reproduce a red run locally
+
+1. Break a test on purpose, for example in `RoomBooking.IntegrationTests/Features/Auth/LoginUserHandlerTests.cs` change the first assertion of `Handler_ShouldCreateRefreshToken` to `await message.ShouldHaveStatusAsync(HttpStatusCode.Created);`.
+2. Run only that class:
+
+   ```powershell
+   dotnet run --project .\RoomBooking.IntegrationTests -c Release -- --report-trx --results-directory .\TestResults\integration --treenode-filter "/*/*/LoginUserHandlerTests/*"
+   ```
+
+3. The run fails with exit code 2. The console and `TestResults\integration\*.trx` show the test name `Handler_ShouldCreateRefreshToken`, the expected value `Created`, the actual value `OK` and the response body. Undo the change and run again: all tests pass.
+
+## Continuous integration (GitHub Actions)
+
+`.github/workflows/pr-checks.yml` runs on every pull request when it is opened, reopened or gets a new commit, on pushes to `master`, and on demand (`workflow_dispatch`). A new commit cancels the run for the previous one. It has three jobs on `ubuntu-latest`:
+
+| Job | What it does |
+| --- | --- |
+| `Build` | Restores and builds the whole solution in `Release`. |
+| `Unit tests` | Runs `RoomBooking.UnitTests`. |
+| `Integration tests` | Runs `RoomBooking.IntegrationTests`. Aspire starts SQL Server and Mailpit in the runner's Docker, plus the Web API and the payment simulator, with the same `Testing` configuration as a local run. |
+
+Where to look when a run is red:
+
+- **The run's Summary page** (open the workflow run from the PR's *Checks* tab, then *Summary*): `dorny/test-reporter` turns the `.trx` files into the `Unit tests report` / `Integration tests report` tables, which list every failed test with its name, the assertion message (expected and actual value, and for HTTP checks the response body) and the stack trace.
+- **The job log** shows the same failures in the test step; with `ForwardResourceLogs` the integration log also contains the output of the Web API, the payment simulator and the containers.
+- **Artifacts** of the run: `unit-test-results` and `integration-test-results` hold the `.trx` file and the HTML report. When the integration job fails, `integration-test-results/containers` also holds `docker ps -a` and the log of each container (SQL Server, Mailpit).

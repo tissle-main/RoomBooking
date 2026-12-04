@@ -40,7 +40,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(day, cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(response.Content.Headers.ContentType?.MediaType).IsEqualTo("text/csv");
         await Assert.That(response.Content.Headers.ContentDisposition?.FileName?.Trim('"')).IsEqualTo($"payments-{date}.csv");
         byte[] actual = await response.Content.ReadAsByteArrayAsync(cancellationToken);
@@ -90,7 +90,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(new DateOnly(2020, 1, 20), cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(await response.Content.ReadAsStringAsync(cancellationToken)).IsEqualTo(HeaderLine + CsvPaymentExportWriter.LineEnd);
     }
 
@@ -147,7 +147,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(PaymentExportControlDataset.Date, cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -161,7 +161,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(PaymentExportControlDataset.Date, cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
     [Test]
@@ -178,8 +178,8 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage withNewToken = await thisApp.HttpClient.SendExportPaymentsAsync(PaymentExportControlDataset.Date, cancellationToken);
 
         //Assert
-        await Assert.That(withOldToken.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(withNewToken.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await withOldToken.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
+        await withNewToken.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     [Test]
@@ -195,7 +195,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(date, cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.BadRequest);
     }
 
     /// <summary>Clears the database and signs in an accountant, the only role allowed to export.</summary>

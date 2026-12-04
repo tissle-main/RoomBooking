@@ -69,7 +69,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(booking).IsNotNull();
         BookingEntity firstBooking = await thisApp.ExecuteDbContextAsync(async db =>
         {
@@ -101,7 +101,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         using(message)
         {
             //Assert
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
             await Assert.That(bookings).IsNotNull();
             await Assert.That(bookings!).Count().IsEqualTo(1);
             await Assert.That(bookings.OfType<BookingDto>().ToArray()).IsEmpty();
@@ -127,7 +127,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     private async ValueTask SecondAccountCanBookAdjacentPeriodAsync(
@@ -146,7 +146,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     private async ValueTask SecondAccountCannotCancelFirstAccountBookingAsync(
@@ -161,7 +161,7 @@ public sealed class BookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
     private async ValueTask FirstAccountCancelsAndSecondAccountBooksSamePeriodAsync(
@@ -190,8 +190,8 @@ public sealed class BookingStoryline(AppFixture thisApp)
         );
 
         //Assert
-        await Assert.That(cancelMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That(bookingMessage.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await cancelMessage.ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+        await bookingMessage.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     private async ValueTask FirstBookingRemainsCancelledInDatabaseAsync(

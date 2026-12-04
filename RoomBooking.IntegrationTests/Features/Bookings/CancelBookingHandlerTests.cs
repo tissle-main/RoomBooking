@@ -25,7 +25,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NoContent);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.FirstOrDefaultAsync(b => b.Id == bookingId, cancellationToken);
@@ -48,7 +48,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
@@ -67,7 +67,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(new CancelBookingCommand(Guid.NewGuid()), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -84,7 +84,7 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(new CancelBookingCommand(seededBooking.Id), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == seededBooking.Id, cancellationToken);
@@ -107,6 +107,6 @@ public sealed class CancelBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendCancelBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 }

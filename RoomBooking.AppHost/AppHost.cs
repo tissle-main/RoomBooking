@@ -15,8 +15,8 @@ IResourceBuilder<MailPitContainerResource> mailpit = builder.AddMailPit(
     httpPort: settings.Mailpit.HttpPort,
     smtpPort: settings.Mailpit.SmtpPort
 ).WithLifetime(settings.Mailpit.Persistent ? ContainerLifetime.Persistent : ContainerLifetime.Session);
-IResourceBuilder<DotnetProjectResource> webapi = builder.AddDotnetProject(AppHostResources.WebAPI, "..\\RoomBooking.WebAPI");
-IResourceBuilder<DotnetProjectResource> paymentSimulator = builder.AddDotnetProject(AppHostResources.PaymentSimulator, "..\\RoomBooking.PaymentSimulator");
+IResourceBuilder<DotnetProjectResource> webapi = builder.AddDotnetProject(AppHostResources.WebAPI, "../RoomBooking.WebAPI");
+IResourceBuilder<DotnetProjectResource> paymentSimulator = builder.AddDotnetProject(AppHostResources.PaymentSimulator, "../RoomBooking.PaymentSimulator");
 IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(
     AppHostResources.PaymentWebhookSecret,
     new GenerateParameterDefault { MinLength = 32, Special = false },
@@ -32,6 +32,7 @@ webapi.WithSupportEmailEnvironment(settings.Email.Support);
 webapi.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator);
 webapi.WithExchangeRateEnvironment(settings.ExchangeRates);
 webapi.WithAccountantEnvironment(builder, settings.Accountant);
+webapi.WithAuthEnvironment(settings.Auth);
 paymentSimulator.WithExternalHttpEndpoints();
 paymentSimulator.WithScalar().WithSwagger().WithOpenApi();
 webapi.WithScalar(true).WithSwagger(true).WithOpenApi(true);

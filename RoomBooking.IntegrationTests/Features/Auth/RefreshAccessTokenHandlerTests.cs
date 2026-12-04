@@ -27,7 +27,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
         (HttpResponseMessage message, RefreshAccessTokenResponse? response) = await thisApp.HttpClient.SendRefreshAccessTokenAndReadAsync(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(response).IsNotNull();
         await Assert.That(response!.User.Email).IsEqualTo(user.Email);
         await thisApp.ExecuteDbContextAsync(async db =>
@@ -50,13 +50,13 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
             await db.RefreshTokens.Select(token => token.Value).SingleAsync(cancellationToken));
         thisApp.HttpClient.DefaultRequestHeaders.Add("Cookie", $"{HttpContextExtensions.RefreshTokenKey}={usedToken}");
         using HttpResponseMessage firstRefresh = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
-        await Assert.That(firstRefresh.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await firstRefresh.ShouldHaveStatusAsync(HttpStatusCode.OK);
 
         //Act
         using HttpResponseMessage secondRefresh = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
 
         //Assert
-        await Assert.That(secondRefresh.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await secondRefresh.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -78,7 +78,7 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -101,6 +101,6 @@ public sealed class RefreshAccessTokenHandlerTests(AppFixture thisApp)
         using HttpResponseMessage response = await thisApp.HttpClient.SendRefreshAccessTokenAsync(cancellationToken);
 
         //Assert
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 }
