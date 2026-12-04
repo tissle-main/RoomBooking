@@ -11,4 +11,8 @@ public sealed class EmailOutboxEntity
     public DateTime? SentAt { get; set; }
     public int Attempts { get; set; }
     public string? LastError { get; set; }
+    //The claim of the worker that is sending the email: only it may record the result, and only until ClaimedUntil. A worker
+    //that stops while sending leaves the claim to expire, and then any worker may take the email again.
+    public Guid? ClaimId { get; set; }
+    public DateTime? ClaimedUntil { get; set; }
 }

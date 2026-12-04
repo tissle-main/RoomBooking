@@ -42,7 +42,7 @@ dotnet user-secrets set "Email:Smtp:Password" "smtp-password" --project .\RoomBo
 dotnet user-secrets set "Email:Smtp:EnableSsl" "true" --project .\RoomBooking.AppHost
 ```
 
-Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds.
+Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds. Every Web API instance runs the outbox worker on the same table: a worker first claims an email in one statement (`ClaimId`, `ClaimedUntil` 5 minutes ahead, `UPDLOCK, READPAST`), so two instances never send the same email at once, and only the claim's holder records the result. Sending is limited to 60 seconds; a worker that stops while sending leaves the claim to expire, and then the email is sent by any worker. Delivery is still at least once: an email sent by a worker that stopped before recording it is sent again.
 
 ### Support address
 
