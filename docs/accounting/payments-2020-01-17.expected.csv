@@ -1,0 +1,2 @@
+payment_id,provider_payment_id,booking_id,confirmed_at_utc,amount,currency,exchange_rate,amount_eur,late_payment
+c0000000-0000-0000-0003-000000000007,pay_control_late,c0000000-0000-0000-0002-000000000007,2020-01-17T10:20:00.0000000Z,50.00,USD,0.800000000000,40.00,true
