@@ -199,7 +199,7 @@ The file is written by the `IPaymentExportWriter` service, registered as `CsvPay
 
 ### Control dataset
 
-`docs/accounting/payment-export-control-dataset.sql` adds a fixed set of payments around the day `2020-01-15`, and `docs/accounting/payments-2020-01-15.expected.csv` is the export that day must give: two rows, 100 USD → 80.00 EUR and 20 EUR → 20.00 EUR, with `amount_eur` summing to `100.00`. The same day also holds a declined payment, a pending one, and a 100 USD payment whose success was delivered twice and then followed by a late failure; none of them adds a row. `2020-01-16` contains only the payment confirmed exactly at midnight, and `2020-01-14` only the one confirmed a tick before midnight for a meeting on the 15th. The script deletes and re-adds only its own rows (ids starting with `c0000000`), so it can be run again. The integration tests (`ExportPaymentsTests`) run this same script and compare the export with the expected file byte for byte.
+`docs/accounting/payment-export-control-dataset.sql` adds a fixed set of payments around the day `2020-01-15`, and `docs/accounting/payments-2020-01-15.expected.csv` is the export that day must give: two rows, 100 USD → 80.00 EUR and 20 EUR → 20.00 EUR, with `amount_eur` summing to `100.00`. The same day also holds a declined payment, a pending one, and a 100 USD payment whose success was delivered twice and then followed by a late failure; none of them adds a row. `2020-01-16` contains only the payment confirmed exactly at midnight, and `2020-01-14` only the one confirmed a tick before midnight for a meeting on the 15th. `2020-01-17` holds a late payment: 50 USD → 40.00 EUR confirmed at 10:20, five minutes after the booking's payment hold ended, so the booking stayed unconfirmed and the row has `late_payment = true`; its export must equal `docs/accounting/payments-2020-01-17.expected.csv`. The script deletes and re-adds only its own rows (ids starting with `c0000000`), so it can be run again. The integration tests (`ExportPaymentsTests`) run this same script and compare the export of both days with their expected files byte for byte.
 
 Try it locally:
 
@@ -216,6 +216,8 @@ Try it locally:
    ```powershell
    (Get-FileHash .\payments-2020-01-15.csv).Hash -eq (Get-FileHash .\docs\accounting\payments-2020-01-15.expected.csv).Hash
    ```
+
+   For the late payment, do the same with `date=2020-01-17` and `payments-2020-01-17.expected.csv`.
 
    The export can also be called from Scalar or Swagger. A missing or malformed `date` returns `400`, a request without a token `401`, a user without the `Accountant` role `403`.
 

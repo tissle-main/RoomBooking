@@ -24,21 +24,25 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
 {
     private static string HeaderLine { get; } = string.Join(',', CsvPaymentExportWriter.Header);
 
+    /// <summary>2020-01-15 is the example of the Definition of Done; 2020-01-17 holds the late payment (<c>late_payment = true</c>).</summary>
     [Test]
-    public async ValueTask ControlDataset_ShouldGiveExpectedFile(CancellationToken cancellationToken)
+    [Arguments("2020-01-15")]
+    [Arguments("2020-01-17")]
+    public async ValueTask ControlDataset_ShouldGiveExpectedFile(string date, CancellationToken cancellationToken)
     {
         //Arrange
         await PrepareAsync(cancellationToken);
         await thisApp.AddPaymentExportControlDatasetAsync(cancellationToken);
-        byte[] expected = await File.ReadAllBytesAsync(PaymentExportControlDataset.ExpectedCsvPath, cancellationToken);
+        DateOnly day = DateOnly.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        byte[] expected = await File.ReadAllBytesAsync(PaymentExportControlDataset.ExpectedCsvPath(day), cancellationToken);
 
         //Act
-        using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(PaymentExportControlDataset.Date, cancellationToken);
+        using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(day, cancellationToken);
 
         //Assert
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(response.Content.Headers.ContentType?.MediaType).IsEqualTo("text/csv");
-        await Assert.That(response.Content.Headers.ContentDisposition?.FileName?.Trim('"')).IsEqualTo("payments-2020-01-15.csv");
+        await Assert.That(response.Content.Headers.ContentDisposition?.FileName?.Trim('"')).IsEqualTo($"payments-{date}.csv");
         byte[] actual = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         await Assert.That(Convert.ToHexString(actual)).IsEqualTo(Convert.ToHexString(expected));
     }
@@ -61,6 +65,7 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
     [Test]
     [Arguments("2020-01-16", "pay_control_midnight")]
     [Arguments("2020-01-14", "pay_control_day_before")]
+    [Arguments("2020-01-17", "pay_control_late")]
     public async ValueTask ControlDataset_ShouldExportPaymentByDayOfConfirmation(string date, string providerPaymentId, CancellationToken cancellationToken)
     {
         //Arrange
