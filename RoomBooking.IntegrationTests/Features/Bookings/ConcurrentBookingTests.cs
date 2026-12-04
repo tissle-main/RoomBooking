@@ -1,4 +1,6 @@
 ﻿using System.Net;
+using System.Text.Json;
+using RoomBooking.WebAPI.Features.Payment;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using RoomBooking.Data;
@@ -546,6 +548,87 @@ public sealed class ConcurrentBookingTests(AppFixture thisApp)
             await db.EmailOutbox.CountAsync(e => e.Subject == SupportEmailFactory.SlotTakenPaymentSubject, cancellationToken)
         );
         await Assert.That(refundRequests).IsEqualTo(isConfirmed ? 0 : 1);
+    }
+    #endregion
+
+    #region RB-05: one provider payment for parallel pay requests through both instances
+    /// <summary>A client of <paramref name="instance"/> logged in as <paramref name="user"/>. The caller disposes it.</summary>
+    private async ValueTask<HttpClient> LoginAsync(UserEntity user, string password, int instance, CancellationToken cancellationToken)
+    {
+        HttpClient client = thisApp.CreateWebApiHttpClient(instance);
+        (HttpResponseMessage message, LoginUserResponse? response) = await client.SendLoginUserAndReadAsync(
+            TestCommands.LoginUser(user.Email!, password), cancellationToken
+        );
+        using(message)
+        {
+            await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
+        }
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", response!.AccessToken);
+        return client;
+    }
+
+    private sealed record class SimulatorPayment(string PaymentId, string Reference);
+
+    /// <summary>
+    /// A double click spread over both Web API instances: the requests take turns on the room's lock, and every one that finds the
+    /// attempt still without a provider id calls the provider with the attempt's id as the idempotency key, at nearly the same moment.
+    /// The provider registers one payment, and every accepted request answers with it.
+    /// </summary>
+    [Test]
+    public async ValueTask PayForBooking_ShouldRegisterOneProviderPayment_WhenRequestsComeThroughBothInstances(CancellationToken cancellationToken)
+    {
+        //Arrange
+        const int requestCount = 10;
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: false, cancellationToken)).Id;
+        BookingEntity booking = await thisApp.AddBookingAsync(
+            TestBookings.Create(roomId, user.Id, paymentState: BookingPaymentState.PendingPayment, pendingPaymentExpiresAt: TestBookings.ActivePaymentExpiresAt),
+            cancellationToken
+        );
+        HttpClient[] clients = new HttpClient[requestCount];
+        for(int index = 0; index < requestCount; index++)
+        {
+            clients[index] = await LoginAsync(user, password, index % 2, cancellationToken);
+        }
+
+        (HttpStatusCode Status, string Body)[] results;
+        try
+        {
+            //Act
+            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<(HttpStatusCode, string)>[] requests = clients.Select(async client =>
+            {
+                await start.Task;
+                using HttpResponseMessage message = await client.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken);
+                return (message.StatusCode, await message.Content.ReadAsStringAsync(cancellationToken));
+            }).ToArray();
+            start.SetResult();
+            results = await Task.WhenAll(requests);
+        }
+        finally
+        {
+            foreach(HttpClient client in clients)
+            {
+                client.Dispose();
+            }
+        }
+
+        //Assert
+        PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == booking.Id, cancellationToken));
+        await Assert.That(attempt.ProviderPaymentId).IsNotNull();
+        foreach((HttpStatusCode status, string body) in results)
+        {
+            bool isSamePayment = status == HttpStatusCode.Accepted && body.Contains(attempt.ProviderPaymentId!);
+            bool isInProgress = status == HttpStatusCode.Conflict && body.Contains(PaymentErrors.PaymentInProgressErrorCode);
+            await Assert.That(isSamePayment || isInProgress).IsTrue().Because($"a request returned {(int)status} {status}: {body}");
+        }
+        SimulatorPayment[] providerPayments = (await thisApp.PaymentSimulatorHttpClient.GetFromJsonAsync<SimulatorPayment[]>(
+            "/payments", JsonSerializerOptions.Web, cancellationToken
+        ))!;
+        SimulatorPayment[] forAttempt = providerPayments.Where(p => p.Reference == attempt.Id.ToString()).ToArray();
+        await Assert.That(forAttempt.Select(p => p.PaymentId).ToArray()).IsEquivalentTo([attempt.ProviderPaymentId!]);
     }
     #endregion
 }

@@ -438,6 +438,7 @@ stateDiagram-v2
 - Провайдер обирається `Payment:Provider` (зараз лише `Simulator`; невідоме значення → виняток на старті).
 - `POST {SimulatorBaseUrl}/payments`, тіло `{ "reference": attemptId, "amount", "currency" }`, заголовок `Idempotency-Key: attemptId`.
 - HTTP-клієнт проходить стандартний resilience-обробник Aspire ServiceDefaults (`AddStandardResilienceHandler`: повтори, тайм-аут спроби і загальний тайм-аут). Повтори відправляють той самий `Idempotency-Key`.
+- Симулятор (`PaymentStore.Create`) закріплює ключ за платежем атомарно (`ConcurrentDictionary.GetOrAdd`): одночасні запити з тим самим `Idempotency-Key` — наприклад, подвійне натискання, що пройшло через два екземпляри API і після блокування кімнати відновлює ту саму спробу, — отримують один `PaymentId`. Запит без ключа щоразу створює новий платіж.
 - Не-2xx, відсутній `paymentId` у відповіді або `HttpRequestException` → `Payment.ProviderUnavailable`.
 - Тайм-аут — `TimeoutRejectedException` (resilience-обробник) або `OperationCanceledException`/`TaskCanceledException` (`HttpClient.Timeout`), коли токен запиту **не** скасовано → `Payment.ProviderTimeout`. Скасування токена запиту (клієнт обірвав з'єднання) не перехоплюється.
 - Помилка десеріалізації (`JsonException`) не перехоплюється → 500.
