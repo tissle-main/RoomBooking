@@ -31,6 +31,7 @@ webapi.WithSmtpEnvironment(settings.Email.Smtp);
 webapi.WithSupportEmailEnvironment(settings.Email.Support);
 webapi.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator);
 webapi.WithExchangeRateEnvironment(settings.ExchangeRates);
+webapi.WithAccountantEnvironment(builder, settings.Accountant);
 paymentSimulator.WithExternalHttpEndpoints();
 paymentSimulator.WithScalar().WithSwagger().WithOpenApi();
 webapi.WithScalar(true).WithSwagger(true).WithOpenApi(true);

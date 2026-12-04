@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261203104858_AddPaymentCurrencyConversion";
+    public override string LastMigrationId => "20261204085529_AddAccountantRole";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -286,6 +286,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsUnique()
                     .HasFilter("[Status] = 0");
 
+                b.HasIndex(new[] { "CompletedAt" }, "IX_PaymentAttempts_CompletedAt_Succeeded")
+                    .HasFilter("[Status] = 1");
+
                 b.ToTable("PaymentAttempts");
             });
 
@@ -366,6 +369,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasFilter("[NormalizedName] IS NOT NULL");
 
                 b.ToTable("AspNetRoles");
+
+                b.HasData(
+                    new
+                    {
+                        Id = new Guid("70c9a82a-7e54-4222-a7ac-38de6fca92b4"),
+                        ConcurrencyStamp = "70c9a82a-7e54-4222-a7ac-38de6fca92b4",
+                        Name = "Accountant",
+                        NormalizedName = "ACCOUNTANT"
+                    });
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEntity", b =>

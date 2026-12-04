@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Options;
+using RoomBooking.WebAPI.Features.Payment.Export;
+using RoomBooking.WebAPI.Features.Payment.Export.Services;
 using RoomBooking.WebAPI.Features.Payment.Options;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using RoomBooking.WebAPI.Features.Payment.Webhook;
@@ -15,6 +17,8 @@ public sealed class PaymentFeatureProvider : FeatureProvider
             .ValidateDataAnnotations()
             .ValidateOnStart();
         builder.Services.AddSingleton<IWebhookSignatureVerifier, HmacWebhookSignatureVerifier>();
+        //The format of the accounting export; another format is another IPaymentExportWriter.
+        builder.Services.AddSingleton<IPaymentExportWriter, CsvPaymentExportWriter>();
 
         string providerKey = $"{PaymentOptions.SectionName}:{nameof(PaymentOptions.Provider)}";
         string providerName = builder.Configuration[providerKey] ?? nameof(PaymentProvider.Simulator);
@@ -37,6 +41,7 @@ public sealed class PaymentFeatureProvider : FeatureProvider
     public override void MapEndpoints(WebApplication app)
     {
         app.MapPaymentWebhookEndpoint();
+        app.MapExportPaymentsEndpoint();
     }
     #endregion
 }

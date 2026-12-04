@@ -9,6 +9,7 @@ public sealed class AppHostSettings
     public EmailSettings Email { get; set; } = new();
     public PaymentSettings Payment { get; set; } = new();
     public ExchangeRateSettings ExchangeRates { get; set; } = new();
+    public AccountantSettings Accountant { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
@@ -56,6 +57,10 @@ public sealed class AppHostSettings
                     .Where(rate => !string.IsNullOrWhiteSpace(rate.Value))
                     .ToDictionary(rate => rate.Key, rate => rate.Value!),
                 FixedRateDate = configuration["ExchangeRates:Fixed:RateDate"]
+            },
+            Accountant = new AccountantSettings
+            {
+                Email = configuration["Accountant:Email"]
             }
         };
     }

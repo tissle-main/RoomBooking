@@ -3,6 +3,9 @@
 ###############################################################################
 * text=auto
 
+# The payment export is RFC 4180 CSV with CRLF line ends; tests compare the expected file byte for byte on every OS.
+*.csv text eol=crlf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #

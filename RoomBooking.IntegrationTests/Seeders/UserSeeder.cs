@@ -2,6 +2,8 @@
 using System.Net.Http.Headers;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Users;
+using RoomBooking.Data.Entities.Roles;
+using Microsoft.AspNetCore.Identity;
 using RoomBooking.WebAPI.Features.Auth.Handlers.LoginUser;
 using RoomBooking.WebAPI.Features.Auth.Handlers.RegisterUser;
 
@@ -46,6 +48,28 @@ public static class UserSeeder
         (UserEntity user, string password) = await app.AddUserAsync(cancellationToken);
         await app.AuthenticateAsAsync(user, password, cancellationToken);
         return (user, password);
+    }
+
+    /// <summary>
+    /// Registers a user with the <see cref="RoleNames.Accountant"/> role and makes <see cref="AppFixture.HttpClient"/> send that
+    /// user's access token. The role is given before the login, because the token carries the roles the user had when it was issued.
+    /// </summary>
+    public static async ValueTask<(UserEntity User, string Password)> AddAccountantAndLoginAsync(this AppFixture app, CancellationToken cancellationToken)
+    {
+        (UserEntity user, string password) = await app.AddUserAsync(cancellationToken);
+        await app.AddToRoleAsync(user, RoleEntityConfiguration.AccountantRoleId, cancellationToken);
+        await app.AuthenticateAsAsync(user, password, cancellationToken);
+        return (user, password);
+    }
+
+    /// <summary>Gives <paramref name="user"/> a role created by the migrations, as an administrator would in the database.</summary>
+    public static async ValueTask AddToRoleAsync(this AppFixture app, UserEntity user, Guid roleId, CancellationToken cancellationToken)
+    {
+        await app.ExecuteDbContextAsync(async db =>
+        {
+            await db.UserRoles.AddAsync(new IdentityUserRole<Guid> { UserId = user.Id, RoleId = roleId }, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        });
     }
 
     /// <summary>Logs in and makes <see cref="AppFixture.HttpClient"/> send the returned access token.</summary>
