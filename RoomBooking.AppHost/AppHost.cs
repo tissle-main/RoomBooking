@@ -25,15 +25,35 @@ IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(
 );
 
 webapi.WithExternalHttpEndpoints();
-webapi.WithReference(appdb).WaitFor(appdb);
-webapi.WithReference(mailpit);
-webapi.WithSmtpEnvironment(settings.Email.Smtp);
-webapi.WithSupportEmailEnvironment(settings.Email.Support);
-webapi.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator);
-webapi.WithExchangeRateEnvironment(settings.ExchangeRates);
-webapi.WithAccountantEnvironment(builder, settings.Accountant);
-webapi.WithAuthEnvironment(settings.Auth);
+ConfigureWebApi(webapi, receivesWebhooks: true);
 paymentSimulator.WithExternalHttpEndpoints();
 paymentSimulator.WithScalar().WithSwagger().WithOpenApi();
 webapi.WithScalar(true).WithSwagger(true).WithOpenApi(true);
+
+if(settings.WebApi.SecondInstance)
+{
+    //Same project, database and settings; only the ports differ. The launch profile gives the first instance 5024 (and 7128 for
+    //https), so the second one gets the next ports. The Testing profile has no https endpoint, so that one is not created there.
+    IResourceBuilder<DotnetProjectResource> webapi2 = builder.AddDotnetProject(AppHostResources.WebAPI2, "../RoomBooking.WebAPI");
+    webapi2.WithEndpoint("http", endpoint => endpoint.Port = 5025);
+    webapi2.WithEndpoint("https", endpoint => endpoint.Port = 7129, createIfNotExists: false);
+    ConfigureWebApi(webapi2, receivesWebhooks: false);
+    //Both instances migrate and seed the database at startup. The first answers /health only after that (it listens once seeding
+    //is done), so the second one does not race it.
+    webapi.WithHttpHealthCheck("/health");
+    webapi2.WaitFor(webapi);
+}
+
 await builder.Build().RunAsync();
+
+void ConfigureWebApi(IResourceBuilder<DotnetProjectResource> api, bool receivesWebhooks)
+{
+    api.WithReference(appdb).WaitFor(appdb);
+    api.WithReference(mailpit);
+    api.WithSmtpEnvironment(settings.Email.Smtp);
+    api.WithSupportEmailEnvironment(settings.Email.Support);
+    api.WithPaymentEnvironment(settings.Payment, paymentWebhookSecret, paymentSimulator, receivesWebhooks);
+    api.WithExchangeRateEnvironment(settings.ExchangeRates);
+    api.WithAccountantEnvironment(builder, settings.Accountant);
+    api.WithAuthEnvironment(settings.Auth);
+}

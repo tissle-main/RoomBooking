@@ -17,9 +17,25 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     private DbContextOptions<AppDbContext> DbOptions { get; set; } = null!; //Init after InitializedAsync
     private Respawner Respawner { get; set; } = null!; //Init after InitializedAsync
     private Uri? WebBaseAddress { get; set; }
+    private Uri? SecondWebBaseAddress { get; set; }
     public HttpClient HttpClient { get; private set; } = null!; //Init after InitializedAsync
     public HttpClient MailpitHttpClient { get; private set; } = null!; //Init after InitializedAsync
     public HttpClient PaymentSimulatorHttpClient { get; private set; } = null!; //Init after InitializedAsync
+
+    /// <summary>
+    /// A new client of one of the two Web API instances (0 or 1) that share the test database. Each client keeps its own
+    /// <c>Authorization</c> header, so concurrent tests give every simulated user a client of their own. The caller disposes it.
+    /// </summary>
+    public HttpClient CreateWebApiHttpClient(int instance)
+    {
+        Uri? baseAddress = instance switch
+        {
+            0 => WebBaseAddress,
+            1 => SecondWebBaseAddress,
+            _ => throw new ArgumentOutOfRangeException(nameof(instance), instance, "There are two Web API instances: 0 and 1.")
+        };
+        return new HttpClient() { BaseAddress = baseAddress };
+    }
 
     /// <summary>
     /// Restarts the Web API process and waits until it answers HTTP requests again. The database is kept.
@@ -33,16 +49,16 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
             throw new InvalidOperationException($"Restarting '{AppHostResources.WebAPI}' failed: {result.Message}");
         }
         await base.App.ResourceNotifications.WaitForResourceAsync(AppHostResources.WebAPI, KnownResourceStates.Running, cancellationToken);
-        await WaitForWebApiAsync(cancellationToken);
+        await WaitForWebApiAsync(WebBaseAddress, AppHostResources.WebAPI, cancellationToken);
     }
 
     /// <summary>
     /// Aspire reports the Web API as running before it has migrated and seeded the database.
     /// The API listens only after that, so the first HTTP answer means it is ready.
     /// </summary>
-    private async ValueTask WaitForWebApiAsync(CancellationToken cancellationToken)
+    private static async ValueTask WaitForWebApiAsync(Uri? baseAddress, string resourceName, CancellationToken cancellationToken)
     {
-        using HttpClient probe = new() { BaseAddress = WebBaseAddress };
+        using HttpClient probe = new() { BaseAddress = baseAddress };
         DateTime timeoutAt = DateTime.UtcNow.AddMinutes(2);
         string lastResult = "no response";
         while(true)
@@ -63,7 +79,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
             }
             if(DateTime.UtcNow >= timeoutAt)
             {
-                throw new TimeoutException($"'{AppHostResources.WebAPI}' did not respond. Last result: {lastResult}");
+                throw new TimeoutException($"'{resourceName}' did not respond. Last result: {lastResult}");
             }
             await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
         }
@@ -129,13 +145,16 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         await base.InitializeAsync();
 
         WebBaseAddress = base.CreateHttpClient(AppHostResources.WebAPI).BaseAddress;
+        //appsettings.Testing.json of the AppHost starts a second instance on the same database (WebApi:SecondInstance).
+        SecondWebBaseAddress = base.CreateHttpClient(AppHostResources.WebAPI2).BaseAddress;
         HttpClient = new HttpClient()
         {
             BaseAddress = WebBaseAddress
         };
         MailpitHttpClient = base.CreateHttpClient(AppHostResources.Mailpit);
         PaymentSimulatorHttpClient = base.CreateHttpClient(AppHostResources.PaymentSimulator);
-        await WaitForWebApiAsync(base.RunCancellationToken);
+        await WaitForWebApiAsync(WebBaseAddress, AppHostResources.WebAPI, base.RunCancellationToken);
+        await WaitForWebApiAsync(SecondWebBaseAddress, AppHostResources.WebAPI2, base.RunCancellationToken);
 
         ConnectionString = await base.GetConnectionStringAsync(AppHostResources.AppDatabase) ?? throw new NullReferenceException("ConnectionString is null");
         DbOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options;

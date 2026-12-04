@@ -11,6 +11,7 @@ public sealed class AppHostSettings
     public ExchangeRateSettings ExchangeRates { get; set; } = new();
     public AccountantSettings Accountant { get; set; } = new();
     public AuthSettings Auth { get; set; } = new();
+    public WebApiSettings WebApi { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
@@ -70,6 +71,10 @@ public sealed class AppHostSettings
                 JwtKey = configuration["Jwt:Key"],
                 JwtExpireMinutes = configuration.GetValue<int?>("Jwt:ExpireMinutes"),
                 RefreshTokenExpireDays = configuration.GetValue<int?>("RefreshToken:ExpireDays")
+            },
+            WebApi = new WebApiSettings
+            {
+                SecondInstance = configuration.GetValue("WebApi:SecondInstance", false)
             }
         };
     }

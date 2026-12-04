@@ -68,9 +68,23 @@ public static class Extensions
         builder.Services.AddHealthChecks().AddCheck("self", () => HealthCheckResult.Healthy(), ["live"]);
         return builder;
     }
+    /// <summary>
+    /// HTTPS redirection for everything but the health endpoints. The AppHost probes <c>/health</c> on the plain HTTP endpoint;
+    /// a redirect would send the probe to the HTTPS proxy and the instance would never count as healthy.
+    /// </summary>
+    public static WebApplication UseHttpsRedirectionExceptHealthChecks(this WebApplication app)
+    {
+        app.UseWhen(
+            static bool (HttpContext context) => !context.Request.Path.StartsWithSegments(HealthEndpointPath)
+                                                 && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath),
+            static void (IApplicationBuilder branch) => branch.UseHttpsRedirection()
+        );
+        return app;
+    }
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        if(app.Environment.IsDevelopment())
+        //Testing needs /health too: the AppHost starts a second Web API only once the first one answers it (see AppHost.cs).
+        if(app.Environment.IsDevelopment() || app.Environment.IsEnvironment(RoomBooking.ServiceDefaults.Environments2.Testing))
         {
             app.MapHealthChecks(HealthEndpointPath);
             app.MapHealthChecks(AlivenessEndpointPath, new HealthCheckOptions

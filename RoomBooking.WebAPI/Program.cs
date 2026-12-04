@@ -20,7 +20,7 @@ builder.AddFeatureServices();
 WebApplication app = builder.Build();
 await app.MigrateDatabaseAsync();
 await app.SeedDatabaseAsync();
-app.UseHttpsRedirection();
+app.UseHttpsRedirectionExceptHealthChecks();
 app.UseFeatureMiddlewares();
 app.MapDefaultEndpoints();
 app.MapFeatureEndpoints();
