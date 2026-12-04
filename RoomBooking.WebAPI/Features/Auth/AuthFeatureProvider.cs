@@ -24,12 +24,12 @@ public sealed class AuthFeatureProvider : FeatureProvider
         builder.Services.AddOptionsWithValidateOnStart<RefreshTokenOptions>().BindConfiguration(RefreshTokenOptions.SectionName);
         IConfigurationSection jwt = builder.Configuration.GetRequiredSection(JwtOptions.SectionName);
 
-        builder.Services.AddIdentityCore<UserEntity>(options =>
-        {
-            options.User.RequireUniqueEmail = true;
-            options.Password.RequireNonAlphanumeric = false;
-            options.Password.RequiredLength = AuthConstraints.PasswordMinLength;
-        }).AddRoles<RoleEntity>().AddSignInManager().AddEntityFrameworkStores<AppDbContext>().AddDefaultTokenProviders();
+        builder.Services.AddRoomBookingIdentity().AddSignInManager().AddDefaultTokenProviders();
+        builder.Services.AddOptions<AccountantAccountOptions>()
+            .BindConfiguration(AccountantAccountOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        builder.Services.AddScoped<AccountantAccountSeeder>();
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
         {
             string jwtKey = jwt[nameof(JwtOptions.Key)]!;
@@ -45,7 +45,9 @@ public sealed class AuthFeatureProvider : FeatureProvider
                 ClockSkew = TimeSpan.Zero
             };
         });
-        builder.Services.AddAuthorization();
+        //Roles come from the access token (one role claim per role), so a user gets a new role with the next login or refresh.
+        builder.Services.AddAuthorizationBuilder()
+            .AddPolicy(AuthPolicies.Accountant, policy => policy.RequireAuthenticatedUser().RequireRole(RoleNames.Accountant));
 
         builder.Services.AddScoped<IAccessTokenGenerator, AccessTokenGenerator>();
         builder.Services.AddScoped<IRefreshTokenGenerator, RefreshTokenGenerator>();

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.WebAPI.Features.Auth;
+using RoomBooking.WebAPI.Features.Auth.Services;
 using RoomBooking.WebAPI.Features.Rooms;
 using RoomBooking.WebAPI.Features.Serilog;
 using RoomBooking.WebAPI.Features.Bookings;
@@ -97,5 +98,7 @@ public static class DIContainer
             );
         }
         await dbContext.SaveChangesAsync();
+
+        await scope.ServiceProvider.GetRequiredService<AccountantAccountSeeder>().SeedAsync();
     }
 }

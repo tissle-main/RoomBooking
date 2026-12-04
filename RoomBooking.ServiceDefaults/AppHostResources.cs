@@ -9,4 +9,5 @@ public static class AppHostResources
     public const string DbGate = "roombooking-dbgate";
     public const string PaymentSimulator = "roombooking-paymentsim";
     public const string PaymentWebhookSecret = "payment-webhook-secret";
+    public const string AccountantPassword = "accountant-password";
 }

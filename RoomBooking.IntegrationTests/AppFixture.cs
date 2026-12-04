@@ -149,8 +149,10 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         Respawner = await Respawner.CreateAsync(connection, new RespawnerOptions()
         {
             DbAdapter = DbAdapter.SqlServer,
+            //Roles are created by migrations (RoleEntityConfiguration) like the schema itself, so a reset keeps them.
             TablesToIgnore = [
-                "__EFMigrationsHistory"
+                "__EFMigrationsHistory",
+                "AspNetRoles"
             ]
         });
     }

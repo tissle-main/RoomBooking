@@ -6,6 +6,7 @@ namespace RoomBooking.Data.Entities.Payments;
 public sealed class PaymentAttemptEntityConfiguration : IEntityTypeConfiguration<PaymentAttemptEntity>
 {
     public const string PendingAttemptPerBookingIndexName = "IX_PaymentAttempts_BookingId_Pending";
+    public const string SucceededByCompletedAtIndexName = "IX_PaymentAttempts_CompletedAt_Succeeded";
 
     #region IEntityTypeConfiguration<PaymentAttemptEntity>
     public void Configure(EntityTypeBuilder<PaymentAttemptEntity> builder)
@@ -29,6 +30,9 @@ public sealed class PaymentAttemptEntityConfiguration : IEntityTypeConfiguration
         builder.HasIndex(a => a.BookingId, PendingAttemptPerBookingIndexName)
             .IsUnique()
             .HasFilter($"[{nameof(PaymentAttemptEntity.Status)}] = {(int)PaymentAttemptStatus.Pending}");
+        //The accounting export reads successful payments by the day they were confirmed.
+        builder.HasIndex(a => a.CompletedAt, SucceededByCompletedAtIndexName)
+            .HasFilter($"[{nameof(PaymentAttemptEntity.Status)}] = {(int)PaymentAttemptStatus.Succeeded}");
     }
     #endregion
 }

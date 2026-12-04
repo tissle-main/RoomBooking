@@ -49,7 +49,7 @@ HTTPS redirection
 | Успіх, інше значення | `200 OK` + JSON |
 | Помилка | `ProblemDetails` (див. розділ 3) |
 
-Винятки: `POST /api/bookings/pay` повертає `202 Accepted`, `GET .../calendar.ics` повертає файл.
+Винятки: `POST /api/bookings/pay` повертає `202 Accepted`, `GET .../calendar.ics` і `GET /api/payments/export` повертають файл.
 
 ### Поточний час
 
@@ -449,6 +449,18 @@ stateDiagram-v2
 - Усереднений курс Frankfurter — розрахунковий, не офіційний фіксинг, і може уточнюватися кілька днів; оскільки курс фіксується на спробі, ці уточнення збережену суму не змінюють.
 - Поля конвертації обов'язкові (`NOT NULL`): спроба без курсу не створюється. Міграція `AddPaymentCurrencyConversion` заповнює наявні рядки значеннями за замовчуванням (`0`, `''`, `0001-01-01`) — до стабільного релізу таких спроб у робочих базах немає.
 
+### 7.4 `GET /api/payments/export?date={yyyy-MM-dd}` — CSV успішних платежів за добу UTC
+
+Звіт для бухгалтерії. Доступ: політика `AuthPolicies.Accountant` — автентифікований користувач із роллю `Accountant` (claim ролі в JWT). Без токена → `401`, без ролі → `403`. Роль створює міграція `AddAccountantRole` (`RoleEntityConfiguration`, фіксований id `70c9a82a-7e54-4222-a7ac-38de6fca92b4`); API для видачі ролей немає: її отримує обліковий запис із секції `Accountant` (розділ 10), іншим користувачам її додають у `AspNetUserRoles`. Роль потрапляє в токен під час логіну чи refresh, тож токен, виданий до видачі ролі, отримує `403`. `AuthorizedBehavior` не використовується, бо користувач хендлеру не потрібен.
+
+- **Відбір:** `PaymentAttempt.Status = Succeeded` і `date 00:00 ≤ CompletedAt < date+1 00:00` (UTC, напіввідкритий інтервал: платіж рівно о 00:00:00 належить новій добі). Дата зустрічі (`Booking.StartTime`) не враховується. `CompletedAt` встановлює перший застосований `payment.succeeded` (8.3); повтор події, друга успішна подія і пізня невдача його не змінюють, тож один платіж дає рівно один рядок. `Failed` і `Pending` у звіт не потрапляють. Платежі, що потребують повернення (пізня оплата, оплата за зайнятий період), потрапляють: гроші отримано; пізню оплату позначає колонка `late_payment`.
+- **Порядок:** `CompletedAt`, потім `payment_id` як текст (`Id.ToString()`; SQL Server порівнює `uniqueidentifier` з останніх байтів, а не за текстом), тож повторний експорт незмінених даних дає побайтово той самий файл.
+- **Формат** задає сервіс `IPaymentExportWriter` (singleton): хендлер повертає рядки в потрібному порядку, а сервіс перетворює їх на файл і задає `ContentType` та розширення імені файлу. Зараз зареєстровано одну реалізацію, `CsvPaymentExportWriter`; інший формат — це нова реалізація інтерфейсу.
+- **CSV:** RFC 4180, UTF-8 без BOM, роздільник `,`, кінець рядка CRLF, десяткова крапка, без залежності від локалі. Заголовок є завжди; доба без оплат дає файл лише із заголовком. Колонки: `payment_id` (`PaymentAttempt.Id`), `provider_payment_id`, `booking_id`, `confirmed_at_utc` (`CompletedAt`, `yyyy-MM-ddTHH:mm:ss.fffffffZ`), `amount` (2 знаки), `currency`, `exchange_rate` (12 знаків), `amount_eur` (`AmountTarget`, 2 знаки), `late_payment` (`true`/`false`: `Booking.PendingPaymentExpireAt <= CompletedAt` — те саме правило, за яким webhook визнає оплату запізнілою й пише в підтримку; кінець холду задається один раз при створенні бронювання, тож перерахунок зі збережених полів дає ту саму відповідь; оплата за зайнятий період тут не позначається). Поле з `,`, `"` або переносом рядка береться в лапки.
+- **Відповідь:** `200`, `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename=payments-{date}.csv`. Без `date` або з некоректною датою → `400` (прив'язка параметра); без токена → `401`; без ролі `Accountant` → `403`.
+- Індекс `IX_PaymentAttempts_CompletedAt_Succeeded` (`CompletedAt`, фільтр `[Status] = 1`).
+- Контрольний набір даних: `docs/accounting/payment-export-control-dataset.sql` і очікуваний файл `docs/accounting/payments-2020-01-15.expected.csv`.
+
 ---
 
 ## 8. Webhook платіжного провайдера
@@ -576,15 +588,16 @@ flowchart TD
 | `ExchangeRates` | `Provider` (`Frankfurter` \| `Fixed`, def `Frankfurter`), `Frankfurter:BaseUrl` (def `https://api.frankfurter.dev`), `Frankfurter:Providers`, `Fixed:BaseCurrency` (def `EUR`, `^[A-Z]{3}$`), `Fixed:Rates:{CUR}`, `Fixed:RateDate` | DataAnnotations, на старті; невідомий `Provider` → виняток |
 | `Email:Smtp` | див. 9.3 | без валідації (непрацюючий SMTP = листи не йдуть) |
 | `Email:Support` | `Address` | формат email, на старті; порожнє допустимо |
+| `Accountant` | `Email`, `Password` — обліковий запис бухгалтера, який створюється на старті | формат email; без обох значень запис не створюється |
 | ConnectionStrings | `appdb` (SQL Server), `mailpit` | |
 
-Джерела: appsettings, user secrets, змінні середовища від Aspire AppHost (`Payment__WebhookSecret` генерується AppHost-ом, ≥32 символи, і передається і в API, і в симулятор).
+Джерела: appsettings, user secrets, змінні середовища від Aspire AppHost (`Payment__WebhookSecret` генерується AppHost-ом, ≥32 символи, і передається і в API, і в симулятор; у `Development` AppHost передає `Accountant__Email` з власного `Accountant:Email` і `Accountant__Password` — згенерований параметр `accountant-password`: 20 символів, лише літери й цифри, щонайменше по одній малій, великій і цифрі).
 
 ### Послідовність старту
 
 1. Реєстрація сервісів фіч.
 2. `Database.Migrate()` — автоматичне застосування міграцій.
-3. Seed кімнат, якщо таблиця порожня.
+3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, створює цей обліковий запис (якщо його немає) і дає йому роль `Accountant` (якщо її немає). Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
 4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
 5. Aspire default endpoints (health тощо) + ендпоінти фіч.
 
@@ -603,6 +616,7 @@ flowchart TD
 | POST | `/api/bookings/pay` | JWT | 202 |
 | GET | `/api/bookings/{id}/calendar.ics` | JWT | 200 file |
 | POST | `/api/payments/webhook` | HMAC-підпис | 200 |
+| GET | `/api/payments/export?date` | JWT, роль `Accountant` | 200 file (CSV) |
 
 ---
 

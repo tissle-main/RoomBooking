@@ -173,6 +173,82 @@ Frankfurter's blended rate is calculated by Frankfurter from many central banks;
 
 To run the Web API with Frankfurter outside the AppHost defaults, set `ExchangeRates__Provider=Frankfurter` (and optionally `ExchangeRates__Frankfurter__Providers=ecb`) in its environment.
 
+## Payment export for accounting
+
+`GET /api/payments/export?date=yyyy-MM-dd` returns a CSV file (`payments-{date}.csv`) with the successful payments confirmed during that UTC day. Only users with the `Accountant` role can call it: other signed-in users get `403`, requests without a token `401`.
+
+- **Which payments.** Payment attempts in status `Succeeded` whose confirmation time (`PaymentAttempts.CompletedAt`) falls in `[date 00:00, date+1 00:00)` UTC. The date of the booked meeting does not matter. A payment confirmed exactly at `00:00:00` belongs to the new day.
+- **Confirmation time** is when the API received the first `payment.succeeded` webhook for the attempt. A repeated delivery of the same event, a second success, or a failure after the success does not change it, so each payment is one row. Declined and still pending attempts are not exported.
+- Payments that need a refund (late payments and payments for a taken period) are exported too: the money was received, and the refund is a separate operation. Late payments are marked in the `late_payment` column.
+- **Order.** By confirmation time, then by `payment_id` as text, so exporting unchanged data again gives the same file byte for byte.
+- A day without payments gives a file with the header only.
+
+The file is written by the `IPaymentExportWriter` service, registered as `CsvPaymentExportWriter`; another format (for example XLSX) is another implementation of that interface, with its own content type and file extension. The CSV format does not depend on any locale: RFC 4180, UTF-8 without BOM, comma separator, CRLF line ends, a dot as the decimal separator.
+
+| Column | Example | Source |
+| --- | --- | --- |
+| `payment_id` | `c0000000-0000-0000-0003-000000000001` | `PaymentAttempts.Id` (the `attemptId` of `POST /api/bookings/pay`) |
+| `provider_payment_id` | `pay_control_usd_100` | `PaymentAttempts.ProviderPaymentId` |
+| `booking_id` | `c0000000-0000-0000-0002-000000000001` | `PaymentAttempts.BookingId` |
+| `confirmed_at_utc` | `2020-01-15T09:30:00.0000000Z` | `PaymentAttempts.CompletedAt`, ISO 8601 UTC |
+| `amount` | `100.00` | the amount charged, in `currency` |
+| `currency` | `USD` | |
+| `exchange_rate` | `0.800000000000` | EUR per 1 unit of `currency`, 12 decimals |
+| `amount_eur` | `80.00` | `AmountTarget`, fixed when the payment was created |
+| `late_payment` | `false` | `true` when the payment was confirmed after the booking's 15-minute payment hold had ended (`Bookings.PendingPaymentExpireAt <= CompletedAt`, the same rule the webhook uses): the booking was not confirmed, support got the `Запізніла оплата бронювання` email, and the money has to be refunded. A payment for a period taken by another booking is not marked here. |
+
+### Control dataset
+
+`docs/accounting/payment-export-control-dataset.sql` adds a fixed set of payments around the day `2020-01-15`, and `docs/accounting/payments-2020-01-15.expected.csv` is the export that day must give: two rows, 100 USD → 80.00 EUR and 20 EUR → 20.00 EUR, with `amount_eur` summing to `100.00`. The same day also holds a declined payment, a pending one, and a 100 USD payment whose success was delivered twice and then followed by a late failure; none of them adds a row. `2020-01-16` contains only the payment confirmed exactly at midnight, and `2020-01-14` only the one confirmed a tick before midnight for a meeting on the 15th. The script deletes and re-adds only its own rows (ids starting with `c0000000`), so it can be run again. The integration tests (`ExportPaymentsTests`) run this same script and compare the export with the expected file byte for byte.
+
+Try it locally:
+
+1. Start `RoomBooking.AppHost`, open DbGate from the Aspire dashboard, and run the script against the application database.
+2. Log in as the accountant (`POST /api/auth/login`, see below) and copy the `accessToken`.
+3. Download the export and compare it with the expected file:
+
+   ```powershell
+   $token = "<access token>"
+   $api = "https://localhost:<web api port>"
+   curl.exe -sS -H "Authorization: Bearer $token" -o payments-2020-01-15.csv "$api/api/payments/export?date=2020-01-15"
+   ```
+
+   ```powershell
+   (Get-FileHash .\payments-2020-01-15.csv).Hash -eq (Get-FileHash .\docs\accounting\payments-2020-01-15.expected.csv).Hash
+   ```
+
+   The export can also be called from Scalar or Swagger. A missing or malformed `date` returns `400`, a request without a token `401`, a user without the `Accountant` role `403`.
+
+### The Accountant role
+
+**Sign in as the accountant.** In Development the Web API creates an accountant account at startup:
+
+- email: `accountant@example.test` (`Accountant:Email` in `RoomBooking.AppHost/appsettings.Development.json`);
+- password: generated once by the AppHost and kept in its user secrets as the `accountant-password` parameter. Read it in the Aspire dashboard (the parameter's value) or with:
+
+  ```powershell
+  dotnet user-secrets list --project .\RoomBooking.AppHost
+  ```
+
+Then log in with `POST /api/auth/login` (`{ "email": "accountant@example.test", "password": "<accountant-password>" }`) and call the export with the returned `accessToken`. The account is created only if it does not exist yet and keeps its password afterwards; to use a new password, delete the user in DbGate and restart the Web API. Without `Accountant:Email` (for example in the Testing environment) no account and no password parameter are created. To set your own password:
+
+```powershell
+dotnet user-secrets set "Parameters:accountant-password" "replace-with-letters-and-digits-1A" --project .\RoomBooking.AppHost
+```
+
+The password must meet the login rules: at least 8 characters, letters and digits only, with a lower-case letter, an upper-case letter, and a digit. A password that breaks them stops the Web API at startup with an error that names the rule.
+
+**Other accountants.** The `Accountant` role is created by a migration (`RoleEntityConfiguration`, fixed id `70c9a82a-7e54-4222-a7ac-38de6fca92b4`), so every database has it. There is no API for giving roles yet; an administrator gives it in the database, for example in DbGate:
+
+```sql
+INSERT INTO AspNetUserRoles (UserId, RoleId)
+SELECT u.Id, r.Id
+FROM AspNetUsers u JOIN AspNetRoles r ON r.NormalizedName = 'ACCOUNTANT'
+WHERE u.NormalizedEmail = UPPER('accountant@example.com');
+```
+
+Roles travel in the access token, so the user gets the new role with the next login or token refresh; a token issued before the role was given still gets `403`.
+
 ## Authentication endpoints
 
 | Method | Endpoint | Description |
