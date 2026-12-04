@@ -2,6 +2,7 @@
 using Mediator;
 using RoomBooking.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.WebAPI.Features.Rooms;
 using RoomBooking.Data.Entities.Bookings;
@@ -16,7 +17,32 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
     #region ICommandHandler<CreateBookingCommand, ErrorOr<BookingDto>>
     public async ValueTask<ErrorOr<BookingDto>> Handle(CreateBookingCommand command, CancellationToken cancellationToken)
     {
-        RoomEntity? room = await thisDbContext.Rooms.AsNoTracking().FirstOrDefaultAsync(r => r.Id == command.RoomId, cancellationToken);
+        //The DbContext retries on transient errors, and a retrying context runs a transaction only inside its execution strategy:
+        //a retry repeats the whole transaction, so each attempt starts from an empty change tracker.
+        IExecutionStrategy strategy = thisDbContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(
+            async attemptCancellationToken =>
+            {
+                thisDbContext.ChangeTracker.Clear();
+                return await CreateAsync(command, attemptCancellationToken);
+            },
+            cancellationToken
+        );
+    }
+    #endregion
+
+    /// <summary>
+    /// Checks the period and saves the booking in one transaction that holds an update lock on the room's row until it ends.
+    /// Requests for the same room, from any Web API instance, wait for each other here, so the next one sees the booking the
+    /// previous one saved and gets the overlap conflict. Requests for other rooms are not blocked.
+    /// </summary>
+    private async Task<ErrorOr<BookingDto>> CreateAsync(CreateBookingCommand command, CancellationToken cancellationToken)
+    {
+        await using IDbContextTransaction transaction = await thisDbContext.Database.BeginTransactionAsync(cancellationToken);
+        RoomEntity? room = await thisDbContext.Rooms
+            .FromSql($"SELECT * FROM [Rooms] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {command.RoomId}")
+            .AsNoTracking()
+            .FirstOrDefaultAsync(cancellationToken);
         if(room is null)
         {
             return RoomErrors.RoomNotFound(command.RoomId);
@@ -49,7 +75,7 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
             await thisDbContext.EmailOutbox.AddAsync(emailFactory.Create(booking, room, recipient), cancellationToken);
         }
         await thisDbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return BookingDto.FromSource(booking);
     }
-    #endregion
 }
