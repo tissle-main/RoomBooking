@@ -21,13 +21,18 @@ public static class AccountantEnvironmentExtensions
             return webApi;
         }
 
+        //Every Web API instance gets the same password, so the parameter is added once and reused.
+        ParameterResource? existing = builder.Resources.OfType<ParameterResource>()
+            .FirstOrDefault(resource => resource.Name == AppHostResources.AccountantPassword);
         //Letters and digits only, with at least one of each kind, so it meets the login rules (AuthConstraints.PassRegex).
-        IResourceBuilder<ParameterResource> password = builder.AddParameter(
-            AppHostResources.AccountantPassword,
-            new GenerateParameterDefault { MinLength = 20, Special = false, MinLower = 1, MinUpper = 1, MinNumeric = 1 },
-            secret: true,
-            persist: true
-        );
+        IResourceBuilder<ParameterResource> password = existing is not null
+            ? builder.CreateResourceBuilder(existing)
+            : builder.AddParameter(
+                AppHostResources.AccountantPassword,
+                new GenerateParameterDefault { MinLength = 20, Special = false, MinLower = 1, MinUpper = 1, MinNumeric = 1 },
+                secret: true,
+                persist: true
+            );
         webApi.WithEnvironment("Accountant__Email", settings.Email);
         webApi.WithEnvironment("Accountant__Password", password);
         return webApi;

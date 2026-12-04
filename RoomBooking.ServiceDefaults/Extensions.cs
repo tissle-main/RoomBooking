@@ -70,7 +70,8 @@ public static class Extensions
     }
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
-        if(app.Environment.IsDevelopment())
+        //Testing needs /health too: the AppHost starts a second Web API only once the first one answers it (see AppHost.cs).
+        if(app.Environment.IsDevelopment() || app.Environment.IsEnvironment(RoomBooking.ServiceDefaults.Environments2.Testing))
         {
             app.MapHealthChecks(HealthEndpointPath);
             app.MapHealthChecks(AlivenessEndpointPath, new HealthCheckOptions
