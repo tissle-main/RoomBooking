@@ -34,7 +34,7 @@ public sealed class AccountantAccountSeederTests(AppFixture thisApp)
         UserEntity accountant = await GetUserAsync(options.Email!, cancellationToken);
         await thisApp.AuthenticateAsAsync(accountant, options.Password!, cancellationToken);
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(new DateOnly(2020, 1, 15), cancellationToken);
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     [Test]
@@ -67,7 +67,7 @@ public sealed class AccountantAccountSeederTests(AppFixture thisApp)
         //Assert: the user signs in with the old password and is now an accountant.
         await thisApp.AuthenticateAsAsync(user, password, cancellationToken);
         using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(new DateOnly(2020, 1, 15), cancellationToken);
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     [Test]

@@ -46,7 +46,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(message.Content.Headers.ContentType?.MediaType).IsEqualTo("text/calendar");
         await Assert.That(message.Content.Headers.ContentDisposition?.FileName).IsEqualTo($"booking-{booking.Id}.ics");
         await Assert.That(calendar).Contains($"UID:{booking.Id:D}");
@@ -64,7 +64,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -80,7 +80,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
     [Test]
@@ -94,7 +94,7 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(Guid.NewGuid(), cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -117,6 +117,6 @@ public sealed class DownloadBookingCalendarHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(booking.Id, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 }

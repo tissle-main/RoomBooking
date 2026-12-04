@@ -28,7 +28,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         PayForBookingResponse? response = await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
         await Assert.That(response).IsNotNull();
         await Assert.That(response!.ProviderPaymentId).IsNotNullOrWhiteSpace();
         await Assert.That(response.Status).IsEqualTo(PaymentAttemptStatus.Pending);
@@ -57,13 +57,13 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
         PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id);
         using HttpResponseMessage firstMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
-        await Assert.That(firstMessage.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await firstMessage.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
 
         //Act
         using HttpResponseMessage repeatedMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(repeatedMessage.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await repeatedMessage.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
         int attemptCount = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
         await Assert.That(attemptCount).IsEqualTo(1);
     }
@@ -123,7 +123,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage secondMessage = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(secondMessage.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await secondMessage.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity booking = await db.Bookings.SingleAsync(b => b.Id == command.BookingId, cancellationToken);
@@ -159,7 +159,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity booking = await db.Bookings.SingleAsync(b => b.Id == failedBooking.Id, cancellationToken);
@@ -195,7 +195,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
     }
 
     [Test]
@@ -212,7 +212,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             BookingEntity? booking = await db.Bookings.SingleOrDefaultAsync(b => b.Id == command.BookingId, cancellationToken);
@@ -235,7 +235,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -250,7 +250,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 
     [Test]
@@ -275,7 +275,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
     [Test]
@@ -301,7 +301,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     [Test]
@@ -326,7 +326,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     [Test]
@@ -341,7 +341,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
     }
 
     /// <summary>The API runs with the fixed test rate 1 EUR = 1.25 USD, so 1 USD = 0.8 EUR (see the AppHost appsettings.Testing.json).</summary>
@@ -357,7 +357,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
         PaymentAttemptEntity attempt = await thisApp.ExecuteDbContextAsync(async db =>
             await db.PaymentAttempts.AsNoTracking().SingleAsync(a => a.BookingId == command.BookingId, cancellationToken));
         await Assert.That(attempt.Amount).IsEqualTo(100m);
@@ -381,7 +381,7 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
         HttpValidationProblemDetails? problem = await message.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
         await Assert.That(problem!.Errors.Keys).IsEquivalentTo(["currency"]);
         int attemptCount = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
         await Assert.That(attemptCount).IsEqualTo(0);

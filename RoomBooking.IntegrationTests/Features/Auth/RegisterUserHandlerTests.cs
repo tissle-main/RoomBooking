@@ -22,7 +22,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NoContent);
         await thisApp.ExecuteDbContextAsync(async db =>
         {
             UserEntity? user = await db.Users.SingleOrDefaultAsync(cancellationToken);
@@ -43,7 +43,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     /// <summary>
@@ -60,7 +60,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendRegisterUserAsync(command, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
     }
 
     /// <summary>Both fields fail with the same validator code (<c>NotEmptyValidator</c>); each must get its own entry.</summary>
@@ -76,7 +76,7 @@ public sealed class RegisterUserHandlerTests(AppFixture thisApp)
         HttpValidationProblemDetails? problem = await message.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.UnprocessableEntity);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
         await Assert.That(problem).IsNotNull();
         await Assert.That(problem!.Errors.Keys).IsEquivalentTo(["email", "password"]);
         await Assert.That(problem.Errors["email"]).IsNotEmpty();

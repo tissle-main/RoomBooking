@@ -22,7 +22,7 @@ public sealed class GenerateTokensHandlerTests(AppFixture thisApp)
         (HttpResponseMessage message, GenerateTokensResponse? response) = await thisApp.HttpClient.SendGenerateTokensAndReadAsync(user, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(response).IsNotNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {

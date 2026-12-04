@@ -10,6 +10,7 @@ public sealed class AppHostSettings
     public PaymentSettings Payment { get; set; } = new();
     public ExchangeRateSettings ExchangeRates { get; set; } = new();
     public AccountantSettings Accountant { get; set; } = new();
+    public AuthSettings Auth { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
@@ -61,6 +62,14 @@ public sealed class AppHostSettings
             Accountant = new AccountantSettings
             {
                 Email = configuration["Accountant:Email"]
+            },
+            Auth = new AuthSettings
+            {
+                JwtIssuer = configuration["Jwt:Issuer"],
+                JwtAudience = configuration["Jwt:Audience"],
+                JwtKey = configuration["Jwt:Key"],
+                JwtExpireMinutes = configuration.GetValue<int?>("Jwt:ExpireMinutes"),
+                RefreshTokenExpireDays = configuration.GetValue<int?>("RefreshToken:ExpireDays")
             }
         };
     }

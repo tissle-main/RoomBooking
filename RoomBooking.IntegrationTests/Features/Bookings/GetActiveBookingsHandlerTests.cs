@@ -43,7 +43,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         (HttpResponseMessage message, IBookingDto[]? bookings) = await thisApp.HttpClient.SendGetActiveBookingsAndReadAsync(query, cancellationToken);
         using(message)
         {
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
             await Assert.That(bookings).IsNotNull();
             return bookings!;
         }
@@ -60,7 +60,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Unauthorized);
     }
 
     [Test]
@@ -75,7 +75,7 @@ public sealed class GetActiveBookingsHandlerTests(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendGetActiveBookingsAsync(query, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.NotFound);
     }
 
     [Test]

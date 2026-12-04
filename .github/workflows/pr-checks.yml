@@ -1,0 +1,147 @@
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# A new commit in the same PR cancels the run for the previous one.
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write        # dorny/test-reporter publishes the test report as a check run
+  pull-requests: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  CONFIGURATION: Release
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Restore
+        run: dotnet restore RoomBooking.slnx
+
+      - name: Build
+        run: dotnet build RoomBooking.slnx -c $CONFIGURATION --no-restore
+
+  unit-tests:
+    name: Unit tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Build
+        run: dotnet build RoomBooking.UnitTests -c $CONFIGURATION
+
+      - name: Run unit tests
+        run: >
+          dotnet run --project RoomBooking.UnitTests -c $CONFIGURATION --no-build --
+          --report-trx --report-trx-filename unit-tests.trx
+          --results-directory "$GITHUB_WORKSPACE/TestResults/unit"
+          --progress off
+
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: dorny/test-reporter@v2
+        with:
+          name: Unit tests report
+          path: TestResults/unit/*.trx
+          reporter: dotnet-trx
+          fail-on-error: false
+          fail-on-empty: true
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: TestResults/unit
+          if-no-files-found: warn
+          retention-days: 14
+
+  integration-tests:
+    name: Integration tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Check Docker
+        run: docker info --format 'Docker {{.ServerVersion}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes of memory'
+
+      - name: Build
+        run: dotnet build RoomBooking.IntegrationTests -c $CONFIGURATION
+
+      # Aspire starts SQL Server, Mailpit, the Web API and the payment simulator (appsettings.Testing.json of the AppHost):
+      # fixed exchange rates, the local payment simulator and Mailpit, so no public API or real payment account is used.
+      - name: Run integration tests
+        run: >
+          dotnet run --project RoomBooking.IntegrationTests -c $CONFIGURATION --no-build --
+          --report-trx --report-trx-filename integration-tests.trx
+          --results-directory "$GITHUB_WORKSPACE/TestResults/integration"
+          --timeout 40m
+          --progress off
+
+      - name: Publish test report
+        if: ${{ !cancelled() }}
+        uses: dorny/test-reporter@v2
+        with:
+          name: Integration tests report
+          path: TestResults/integration/*.trx
+          reporter: dotnet-trx
+          fail-on-error: false
+          fail-on-empty: true
+
+      - name: Collect container diagnostics
+        if: ${{ failure() }}
+        run: |
+          mkdir -p TestResults/integration/containers
+          docker ps -a > TestResults/integration/containers/docker-ps.txt
+          for id in $(docker ps -aq); do
+            name=$(docker inspect --format '{{.Name}}' "$id" | tr -d '/')
+            docker logs --timestamps "$id" > "TestResults/integration/containers/$name.log" 2>&1 || true
+          done
+          cat TestResults/integration/containers/docker-ps.txt
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: TestResults/integration
+          if-no-files-found: warn
+          retention-days: 14

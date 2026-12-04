@@ -55,7 +55,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         SimulatorDelivery delivery = await thisApp.SimulateAsync("succeed", payment.ProviderPaymentId, cancellationToken);
 
         //Assert
-        await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
+        await delivery.ShouldHaveWebhookStatusAsync(HttpStatusCode.OK);
         await AssertConfirmationEmailAsync(user, command, room, booking, cancellationToken);
     }
 
@@ -73,7 +73,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         SimulatorDelivery delivery = await thisApp.SimulateAsync("fail", payment.ProviderPaymentId, cancellationToken);
 
         //Assert
-        await Assert.That(delivery.WebhookStatusCode).IsEqualTo((int)HttpStatusCode.OK);
+        await delivery.ShouldHaveWebhookStatusAsync(HttpStatusCode.OK);
         await Assert.That(await CountOutboxEmailsAsync(user, cancellationToken)).IsEqualTo(0);
         BookingPaymentState state = await thisApp.ExecuteDbContextAsync(async db =>
             await db.Bookings.Where(item => item.Id == booking.Id).Select(item => item.PaymentState).SingleAsync(cancellationToken));
@@ -147,7 +147,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
         (HttpResponseMessage message, BookingDto? booking) = await thisApp.HttpClient.SendCreateBookingAndReadAsync(command, cancellationToken);
         using(message)
         {
-            await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         }
         await Assert.That(booking).IsNotNull();
         return booking!;
@@ -156,7 +156,7 @@ public sealed class BookingEmailIntegrationTests(AppFixture thisApp)
     private async ValueTask<PayForBookingResponse> StartPaymentAsync(BookingDto booking, CancellationToken cancellationToken)
     {
         using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken);
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
         return (await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
     }
 

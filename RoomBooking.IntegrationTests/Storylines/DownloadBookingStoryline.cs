@@ -76,7 +76,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(booking).IsNotNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {
@@ -94,7 +94,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         string calendar = await message.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(calendar).Contains($"UID:{bookingId:D}");
     }
 
@@ -108,8 +108,8 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         using HttpResponseMessage downloadMessage = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
-        await Assert.That(cancelMessage.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
-        await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await cancelMessage.ShouldHaveStatusAsync(HttpStatusCode.NoContent);
+        await downloadMessage.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     private async ValueTask<BookingDto> FirstAccountBooksPaidRoomAsync(
@@ -127,7 +127,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
             : null;
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(booking).IsNotNull();
         await thisApp.ExecuteDbContextAsync(async db =>
         {
@@ -144,7 +144,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Conflict);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
     }
 
     private async ValueTask FirstAccountPaysAndDownloadsBookingAsync(Guid bookingId, CancellationToken cancellationToken)
@@ -158,7 +158,7 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         string calendar = await downloadMessage.Content.ReadAsStringAsync(cancellationToken);
 
         //Assert
-        await Assert.That(downloadMessage.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await downloadMessage.ShouldHaveStatusAsync(HttpStatusCode.OK);
         await Assert.That(calendar).Contains($"UID:{bookingId:D}");
     }
 
@@ -175,6 +175,6 @@ public sealed class DownloadBookingStoryline(AppFixture thisApp)
         using HttpResponseMessage message = await thisApp.HttpClient.SendDownloadBookingCalendarAsync(bookingId, cancellationToken);
 
         //Assert
-        await Assert.That(message.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 }
