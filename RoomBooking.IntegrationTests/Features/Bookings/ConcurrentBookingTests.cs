@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using RoomBooking.Data;
@@ -8,6 +8,11 @@ using Microsoft.EntityFrameworkCore.Storage;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
+using RoomBooking.IntegrationTests.Clients;
+using RoomBooking.Data.Entities.Payments;
+using RoomBooking.WebAPI.Features.Email.Services;
+using RoomBooking.WebAPI.Features.Payment.Webhook;
+using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
 using RoomBooking.WebAPI.Features.Bookings;
 using RoomBooking.WebAPI.Features.Auth.Handlers.LoginUser;
 using RoomBooking.WebAPI.Features.Bookings.CreateBooking;
@@ -255,7 +260,7 @@ public sealed class ConcurrentBookingTests(AppFixture thisApp)
         //Assert
         await Assert.That(status).IsEqualTo(HttpStatusCode.Conflict).Because(body);
         await Assert.That(body).Contains(BookingErrors.BookingRoomBusyErrorCode);
-        await Assert.That(waited).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(CreateBookingHandler.RoomLockTimeoutMilliseconds) - TimeSpan.FromMilliseconds(500));
+        await Assert.That(waited).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(RoomLock.TimeoutMilliseconds) - TimeSpan.FromMilliseconds(500));
         int bookings = await thisApp.ExecuteDbContextAsync(async context => await context.Bookings.CountAsync(cancellationToken));
         await Assert.That(bookings).IsEqualTo(0);
 
@@ -312,4 +317,235 @@ public sealed class ConcurrentBookingTests(AppFixture thisApp)
         BookingEntity[] active = await ReadActiveBookingsAsync(cancellationToken);
         await Assert.That(active.Select(b => b.RoomId).Order().ToArray()).IsEquivalentTo(new[] { firstRoomId, secondRoomId }.Order().ToArray());
     }
+
+    #region Paying again and the success webhook take the period under the same lock
+    /// <summary>
+    /// A booking whose payment failed: its period is released, but its hold is still active, so its owner may pay again and a late
+    /// success of its payment may still confirm it. <c>thisApp.HttpClient</c> is logged in as its owner.
+    /// </summary>
+    private async ValueTask<BookingEntity> AddFailedBookingAsync(CancellationToken cancellationToken)
+    {
+        (_, BookingEntity booking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken, BookingPaymentState.PaymentFailed);
+        return booking;
+    }
+
+    /// <summary>
+    /// A booking whose payment was accepted by the provider and then marked failed, so its period is released while the provider can
+    /// still report success. Returns the booking and the provider's payment id.
+    /// </summary>
+    private async ValueTask<(BookingEntity Booking, string ProviderPaymentId)> AddFailedBookingWithProviderPaymentAsync(CancellationToken cancellationToken)
+    {
+        (_, BookingEntity booking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken);
+        await message.ShouldHaveStatusAsync(HttpStatusCode.Accepted);
+        PayForBookingResponse payment = (await message.Content.ReadFromJsonAsync<PayForBookingResponse>(cancellationToken))!;
+        await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            BookingEntity stored = await db.Bookings.SingleAsync(b => b.Id == booking.Id, cancellationToken);
+            stored.PaymentState = BookingPaymentState.PaymentFailed;
+            await db.SaveChangesAsync(cancellationToken);
+        });
+        return (booking, payment.ProviderPaymentId);
+    }
+
+    /// <summary>
+    /// Plays a <c>CreateBooking</c> of another user that has taken the room's lock and found the period free: while the test holds
+    /// the lock, <paramref name="request"/> is started; a second later the test saves its booking for the same period and commits.
+    /// A request that checks the period under the same lock waits and then sees that booking; one that does not finishes while the
+    /// room is locked and takes the period too.
+    /// </summary>
+    private async ValueTask<(bool FinishedWhileLocked, T Result)> RunWhileCreateBookingHoldsRoomAsync<T>(
+        BookingEntity booking,
+        Func<Task<T>> request,
+        CancellationToken cancellationToken
+    )
+    {
+        (UserEntity otherUser, _) = await thisApp.AddUserAsync(cancellationToken);
+        (AppDbContext db, IDbContextTransaction transaction) = await LockRoomAsync(booking.RoomId, cancellationToken);
+        try
+        {
+            Task<T> running = request();
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            bool finishedWhileLocked = running.IsCompleted;
+            await db.Bookings.AddAsync(
+                TestBookings.Create(
+                    booking.RoomId, otherUser.Id, booking.StartTime, booking.EndTime,
+                    BookingPaymentState.PendingPayment, TestBookings.ActivePaymentExpiresAt
+                ),
+                cancellationToken
+            );
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return (finishedWhileLocked, await running);
+        }
+        finally
+        {
+            await transaction.DisposeAsync();
+            await db.DisposeAsync();
+        }
+    }
+
+    [Test]
+    public async ValueTask PayAgain_ShouldWaitForRoomLockAndReturnSlotTaken_WhenCreateBookingTakesPeriod(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        BookingEntity booking = await AddFailedBookingAsync(cancellationToken);
+
+        //Act
+        (bool finishedWhileLocked, HttpResponseMessage message) = await RunWhileCreateBookingHoldsRoomAsync(
+            booking,
+            () => thisApp.HttpClient.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken).AsTask(),
+            cancellationToken
+        );
+
+        //Assert
+        using(message)
+        {
+            await Assert.That(finishedWhileLocked).IsFalse();
+            await message.ShouldHaveStatusAsync(HttpStatusCode.Conflict);
+            await Assert.That(await message.Content.ReadAsStringAsync(cancellationToken)).Contains(BookingErrors.BookingSlotTakenErrorCode);
+        }
+        await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            BookingEntity stored = await db.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking.Id, cancellationToken);
+            await Assert.That(stored.PaymentState).IsEqualTo(BookingPaymentState.PaymentFailed);
+            await Assert.That(await db.PaymentAttempts.CountAsync(a => a.BookingId == booking.Id, cancellationToken)).IsEqualTo(0);
+        });
+        await ShouldNotOverlapAsync(await ReadActiveBookingsAsync(cancellationToken));
+    }
+
+    [Test]
+    public async ValueTask SuccessWebhook_ShouldWaitForRoomLockAndNotConfirm_WhenCreateBookingTakesPeriod(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (BookingEntity booking, string providerPaymentId) = await AddFailedBookingWithProviderPaymentAsync(cancellationToken);
+
+        //Act
+        (bool finishedWhileLocked, SimulatorDelivery delivery) = await RunWhileCreateBookingHoldsRoomAsync(
+            booking,
+            () => thisApp.SimulateAsync("succeed", providerPaymentId, cancellationToken).AsTask(),
+            cancellationToken
+        );
+
+        //Assert
+        await Assert.That(finishedWhileLocked).IsFalse();
+        await delivery.ShouldHaveWebhookStatusAsync(HttpStatusCode.OK);
+        await Assert.That(delivery.ReadWebhookResponse()?.Outcome).IsEqualTo(PaymentWebhookOutcome.Applied);
+        await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            BookingEntity stored = await db.Bookings.AsNoTracking().SingleAsync(b => b.Id == booking.Id, cancellationToken);
+            await Assert.That(stored.PaymentState).IsEqualTo(BookingPaymentState.PaymentFailed);
+            await Assert.That(stored.PaymentTime).IsNull();
+            PaymentAttemptStatus[] statuses = await db.PaymentAttempts.Where(a => a.BookingId == booking.Id)
+                .Select(a => a.Status).ToArrayAsync(cancellationToken);
+            await Assert.That(statuses).IsEquivalentTo([PaymentAttemptStatus.Succeeded]);
+            int refundRequests = await db.EmailOutbox.CountAsync(e => e.Subject == SupportEmailFactory.SlotTakenPaymentSubject, cancellationToken);
+            await Assert.That(refundRequests).IsEqualTo(1);
+        });
+        await ShouldNotOverlapAsync(await ReadActiveBookingsAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// Sends 19 <c>CreateBooking</c> requests for the period of <paramref name="booking"/> from users of their own, and
+    /// <paramref name="other"/> at the same moment; returns the create answers and the answer of <paramref name="other"/>.
+    /// </summary>
+    private async ValueTask<(RaceResult[] Creates, T Other)> RaceCreatesWithAsync<T>(
+        Instances instances,
+        BookingEntity booking,
+        Func<Task<T>> other,
+        CancellationToken cancellationToken
+    )
+    {
+        HttpClient[] clients = await LoginUsersAsync(RequestCount - 1, instances, cancellationToken);
+        try
+        {
+            CreateBookingCommand command = TestCommands.CreateBooking(booking.RoomId, booking.StartTime, booking.EndTime);
+            TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<RaceResult>[] creates = clients.Select(async client =>
+            {
+                await start.Task;
+                using HttpResponseMessage message = await client.SendCreateBookingAsync(command, cancellationToken);
+                return new RaceResult(message.StatusCode, await message.Content.ReadAsStringAsync(cancellationToken), command);
+            }).ToArray();
+            Task<T> otherTask = Task.Run(async () =>
+            {
+                await start.Task;
+                return await other();
+            }, cancellationToken);
+            start.SetResult();
+            return (await Task.WhenAll(creates), await otherTask);
+        }
+        finally
+        {
+            foreach(HttpClient client in clients)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    [Test]
+    [Arguments(Instances.One)]
+    [Arguments(Instances.Both)]
+    public async ValueTask PayAgain_ShouldLeaveOneActiveBooking_WhenRacingCreateBookingForSamePeriod(Instances instances, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        BookingEntity booking = await AddFailedBookingAsync(cancellationToken);
+
+        //Act
+        (RaceResult[] creates, (HttpStatusCode payStatus, string payBody)) = await RaceCreatesWithAsync(
+            instances,
+            booking,
+            async () =>
+            {
+                using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(TestCommands.PayForBooking(booking.Id), cancellationToken);
+                return (message.StatusCode, await message.Content.ReadAsStringAsync(cancellationToken));
+            },
+            cancellationToken
+        );
+
+        //Assert
+        await ShouldBeSuccessOrOverlapAsync(creates);
+        bool isPayAccepted = payStatus == HttpStatusCode.Accepted;
+        bool isSlotTaken = payStatus == HttpStatusCode.Conflict && payBody.Contains(BookingErrors.BookingSlotTakenErrorCode);
+        await Assert.That(isPayAccepted || isSlotTaken).IsTrue().Because($"pay returned {(int)payStatus} {payStatus}: {payBody}");
+        await Assert.That(creates.Count(r => r.Status == HttpStatusCode.OK)).IsEqualTo(isPayAccepted ? 0 : 1);
+        BookingEntity[] active = await ReadActiveBookingsAsync(cancellationToken);
+        await Assert.That(active.Length).IsEqualTo(1);
+        await Assert.That(active[0].Id == booking.Id).IsEqualTo(isPayAccepted);
+    }
+
+    [Test]
+    [Arguments(Instances.One)]
+    [Arguments(Instances.Both)]
+    public async ValueTask SuccessWebhook_ShouldLeaveOneActiveBooking_WhenRacingCreateBookingForSamePeriod(Instances instances, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (BookingEntity booking, string providerPaymentId) = await AddFailedBookingWithProviderPaymentAsync(cancellationToken);
+
+        //Act
+        (RaceResult[] creates, SimulatorDelivery delivery) = await RaceCreatesWithAsync(
+            instances,
+            booking,
+            () => thisApp.SimulateAsync("succeed", providerPaymentId, cancellationToken).AsTask(),
+            cancellationToken
+        );
+
+        //Assert
+        await ShouldBeSuccessOrOverlapAsync(creates);
+        await delivery.ShouldHaveWebhookStatusAsync(HttpStatusCode.OK);
+        BookingEntity[] active = await ReadActiveBookingsAsync(cancellationToken);
+        await Assert.That(active.Length).IsEqualTo(1);
+        bool isConfirmed = active[0].Id == booking.Id;
+        await Assert.That(creates.Count(r => r.Status == HttpStatusCode.OK)).IsEqualTo(isConfirmed ? 0 : 1);
+        int refundRequests = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.EmailOutbox.CountAsync(e => e.Subject == SupportEmailFactory.SlotTakenPaymentSubject, cancellationToken)
+        );
+        await Assert.That(refundRequests).IsEqualTo(isConfirmed ? 0 : 1);
+    }
+    #endregion
 }
