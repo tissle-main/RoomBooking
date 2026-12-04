@@ -174,7 +174,7 @@ stateDiagram-v2
 
 - `Cancelled` — окремий прапорець, може стати `true` з `NotRequired`, `PaymentSucceded`, а також з `PendingPayment`/`PaymentFailed`, поки холд не прострочено. Повернення з `Cancelled = true` немає.
 - Холд **ніколи не продовжується** (нова спроба оплати не зсуває `PendingPaymentExpireAt`).
-- Тайм-аут провайдера (`Payment.ProviderTimeout`) стан бронювання **не змінює** — результат невідомий, бронювання лишається `PendingPayment`.
+- Тайм-аут провайдера (`Payment.ProviderTimeout`) і невідомий результат (`Payment.ProviderResultUnknown`: розрив з'єднання, 5xx, 408/409/429, відповідь без id платежу) стан бронювання **не змінюють** — провайдер міг платіж прийняти, бронювання лишається `PendingPayment`.
 - Бронювання ніколи не видаляються; прострочені холди лишаються в БД у стані `PendingPayment`/`PaymentFailed`.
 
 ### 2.4 Машина станів `PaymentAttempt.Status`
@@ -247,6 +247,7 @@ stateDiagram-v2
 | `Payment.InProgress` | Conflict → 409 | pay |
 | `Payment.ProviderUnavailable` | Failure → 400 | pay |
 | `Payment.ProviderTimeout` | Failure → 400 | pay (провайдер не відповів вчасно; повторіть запит, щоб відновити ту саму спробу) |
+| `Payment.ProviderResultUnknown` | Failure → 400 | pay (з'єднання обірвалося, провайдер відповів помилкою сервера чи «не зараз», або відповідь без id платежу; повторіть запит, щоб відновити ту саму спробу) |
 | `Payment.NotFound` | NotFound → 404 | webhook |
 | `Payment.WebhookSignatureInvalid` | Unauthorized → 401 | webhook |
 | `Payment.WebhookPayloadInvalid` | Validation → 422 | webhook |
@@ -415,8 +416,8 @@ stateDiagram-v2
 | 5c | немає, але була до блокування (провайдер її тим часом відхилив, курс не отримано) | `409 Payment.InProgress` |
 | 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}` з полями конвертації кроку 3a (`AmountTarget`, `ExchangeRate`, …), `booking.PaymentState = PendingPayment` (бронювання знову займає період), **SaveChanges**, commit (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Паралельні запити одного бронювання чекають один одного на блокуванні кімнати, тож другий знаходить спробу першого (5a/5b). Unique index `IX_PaymentAttempts_BookingId_Pending` лишається другим захистом: його порушення (SQL 2627/2601) відкочує транзакцію → `409 Payment.InProgress` | |
 | 7 | після commit, **без** блокування кімнати: виклик провайдера `CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency)`; `attempt.Id` — `Idempotency-Key`, тож повтор для тієї ж спроби повертає той самий платіж провайдера | |
-| 8a | тайм-аут провайдера → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` |
-| 8b | інша помилка провайдера → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
+| 8a | результат невідомий — тайм-аут, розрив з'єднання, 5xx, 408/409/429, відповідь без id платежу (провайдер міг платіж прийняти) → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` / `400 Payment.ProviderResultUnknown` |
+| 8b | явна відмова провайдера (інший 4xx) → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
 | 8c | успіх → `attempt.ProviderPaymentId = …`; SaveChanges | `202 Accepted` |
 | 9 | якщо SaveChanges кроку 8 ловить `DbUpdateConcurrencyException` (`RowVersion`: паралельний запит відновив ту саму спробу і зберіг першим) — спроба перечитується; той самий `ProviderPaymentId` → `202` з ним, інакше — помилка провайдера або `409 Payment.InProgress` | |
 
@@ -428,7 +429,7 @@ stateDiagram-v2
 |---|---|---|
 | Два запити одночасно (подвійне натискання) | `202` з тією самою спробою, або `202` + `409 Payment.InProgress`, якщо другий прийшов, коли платіж уже зареєстровано | 1 |
 | Повтор після `202` | `409 Payment.InProgress` | 1 |
-| Повтор після `400 Payment.ProviderTimeout` або обірваного з'єднання | `202` з **тією самою** спробою і тим самим `Idempotency-Key` | 1 |
+| Повтор після `400 Payment.ProviderTimeout`, `400 Payment.ProviderResultUnknown` або обірваного з'єднання клієнта | `202` з **тією самою** спробою і тим самим `Idempotency-Key` | 1 |
 | Повтор після `400 Payment.ProviderUnavailable` або webhook `payment.failed` | нова спроба (`202`), якщо холд діє і період ніхто не зайняв | 2 |
 
 Збереження після виклику провайдера робиться з `CancellationToken.None`, щоб не втратити результат при розриві з'єднання. Сам виклик провайдера використовує токен запиту: якщо клієнт обірвав з'єднання, `OperationCanceledException` пробрасується, спроба лишається `Pending` без `ProviderPaymentId` і відновлюється наступним запитом (5b).
@@ -439,7 +440,8 @@ stateDiagram-v2
 - `POST {SimulatorBaseUrl}/payments`, тіло `{ "reference": attemptId, "amount", "currency" }`, заголовок `Idempotency-Key: attemptId`.
 - HTTP-клієнт проходить стандартний resilience-обробник Aspire ServiceDefaults (`AddStandardResilienceHandler`: повтори, тайм-аут спроби і загальний тайм-аут). Повтори відправляють той самий `Idempotency-Key`.
 - Симулятор (`PaymentStore.Create`) закріплює ключ за платежем атомарно (`ConcurrentDictionary.GetOrAdd`): одночасні запити з тим самим `Idempotency-Key` — наприклад, подвійне натискання, що пройшло через два екземпляри API і після блокування кімнати відновлює ту саму спробу, — отримують один `PaymentId`. Запит без ключа щоразу створює новий платіж.
-- Не-2xx, відсутній `paymentId` у відповіді або `HttpRequestException` → `Payment.ProviderUnavailable`.
+- Явна відмова — 4xx, крім 408/409/429 → `Payment.ProviderUnavailable`, спроба `Failed`.
+- Результат невідомий — `HttpRequestException` (розрив з'єднання до або після того, як провайдер зареєстрував платіж; повтор з тим самим ключем безпечний в обох випадках), 5xx, 408/409/429, 2xx без `paymentId` або з тілом, яке не читається (`JsonException`) → `Payment.ProviderResultUnknown`, спроба лишається `Pending` і відновлюється наступним pay з тим самим ключем.
 - Тайм-аут — `TimeoutRejectedException` (resilience-обробник) або `OperationCanceledException`/`TaskCanceledException` (`HttpClient.Timeout`), коли токен запиту **не** скасовано → `Payment.ProviderTimeout`. Скасування токена запиту (клієнт обірвав з'єднання) не перехоплюється.
 - Помилка десеріалізації (`JsonException`) не перехоплюється → 500.
 
@@ -702,7 +704,7 @@ flowchart TD
 ### Узгодженість / дрібниці
 
 14. Константа холду 15 хв захардкоджена.
-15. `Payment.ProviderUnavailable` і `Payment.ProviderTimeout` мапляться на 400, хоча це помилки залежності (502/503/504 точніше).
+15. `Payment.ProviderUnavailable`, `Payment.ProviderTimeout` і `Payment.ProviderResultUnknown` мапляться на 400, хоча це помилки залежності (502/503/504 точніше).
 16. Створення бронювання повертає 200 замість 201.
 17. Enum-и в JSON — числа (`status: 0`, `outcome: 1`) — неочевидно для клієнтів.
 18. Немає ендпоінтів «мої бронювання» і «статус оплати/бронювання» — після `202` клієнт не може дізнатися результат, крім як через `GET /active` (де `PaymentFailed` просто зникне).

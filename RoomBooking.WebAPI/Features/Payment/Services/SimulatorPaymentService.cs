@@ -1,3 +1,4 @@
+using System.Net;
 using ErrorOr;
 using Polly.Timeout;
 
@@ -21,21 +22,31 @@ public sealed class SimulatorPaymentService(HttpClient thisHttpClient, ILogger<S
         try
         {
             using HttpResponseMessage response = await thisHttpClient.SendAsync(request, cancellationToken);
-            if(!response.IsSuccessStatusCode)
+            //Only a client error is a clear refusal: the provider read the request and did not register the payment.
+            //A server error may come after the payment was registered, so its result is unknown, and so is a client error that
+            //only says "not now": a request timeout, a request with the same key still in progress, or too many requests.
+            if(IsRefusal(response.StatusCode))
             {
                 return PaymentErrors.PaymentProviderUnavailable($"status code {(int)response.StatusCode}");
+            }
+            if(!response.IsSuccessStatusCode)
+            {
+                thisLogger.LogWarning("Payment simulator answered {StatusCode} for attempt {AttemptId}; the result is unknown.", (int)response.StatusCode, attemptId);
+                return PaymentErrors.PaymentProviderResultUnknown($"status code {(int)response.StatusCode}");
             }
             SimulatorCreatePaymentResponse? body = await response.Content.ReadFromJsonAsync<SimulatorCreatePaymentResponse>(cancellationToken);
             if(string.IsNullOrWhiteSpace(body?.PaymentId))
             {
-                return PaymentErrors.PaymentProviderUnavailable("the response has no payment id");
+                return PaymentErrors.PaymentProviderResultUnknown("the response has no payment id");
             }
             return new PaymentInitiation(body.PaymentId);
         }
-        catch(HttpRequestException exception)
+        //A broken connection may break before or after the provider registered the payment, and the body may be cut off in transit;
+        //either way the result is unknown. Resending the same idempotency key is safe even if the request never arrived.
+        catch(Exception exception) when(exception is HttpRequestException or System.Text.Json.JsonException)
         {
-            thisLogger.LogWarning(exception, "Payment simulator request for attempt {AttemptId} failed.", attemptId);
-            return PaymentErrors.PaymentProviderUnavailable(exception.Message);
+            thisLogger.LogWarning(exception, "Payment simulator request for attempt {AttemptId} failed; the result is unknown.", attemptId);
+            return PaymentErrors.PaymentProviderResultUnknown(exception.Message);
         }
         //HttpClient.Timeout throws TaskCanceledException, the resilience pipeline throws TimeoutRejectedException.
         catch(Exception exception) when(exception is TimeoutRejectedException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -45,4 +56,10 @@ public sealed class SimulatorPaymentService(HttpClient thisHttpClient, ILogger<S
         }
     }
     #endregion
+
+    private static bool IsRefusal(HttpStatusCode status)
+    {
+        return (int)status is >= 400 and < 500
+               && status is not (HttpStatusCode.RequestTimeout or HttpStatusCode.Conflict or HttpStatusCode.TooManyRequests);
+    }
 }

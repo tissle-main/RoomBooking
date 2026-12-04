@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using ErrorOr;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -90,6 +90,80 @@ public sealed class SimulatorPaymentServiceTests
         //Assert
         await Assert.That(result.Value.ProviderPaymentId).IsEqualTo("pay_1");
         await Assert.That(handler.IdempotencyKeys).IsEquivalentTo([attemptId.ToString()]);
+    }
+
+    [Test]
+    [Arguments(HttpStatusCode.BadRequest)]
+    [Arguments(HttpStatusCode.UnprocessableEntity)]
+    [Arguments(HttpStatusCode.Unauthorized)]
+    public async ValueTask CreatePayment_ShouldReturnRefusal_WhenProviderAnswersClientError(HttpStatusCode status)
+    {
+        //Arrange
+        SimulatorPaymentService service = CreateService(new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(status))));
+
+        //Act
+        ErrorOr<PaymentInitiation> result = await service.CreatePaymentAsync(Guid.NewGuid(), 10m, "UAH", CancellationToken.None);
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentProviderUnavailableErrorCode);
+        await Assert.That(PaymentErrors.IsProviderResultUnknown(result.FirstError)).IsFalse();
+    }
+
+    /// <summary>A server error, or a client error that only says "not now", may come when the provider already has the payment.</summary>
+    [Test]
+    [Arguments(HttpStatusCode.InternalServerError)]
+    [Arguments(HttpStatusCode.BadGateway)]
+    [Arguments(HttpStatusCode.ServiceUnavailable)]
+    [Arguments(HttpStatusCode.RequestTimeout)]
+    [Arguments(HttpStatusCode.Conflict)]
+    [Arguments(HttpStatusCode.TooManyRequests)]
+    public async ValueTask CreatePayment_ShouldReturnUnknownResult_WhenProviderAnswersWithoutClearRefusal(HttpStatusCode status)
+    {
+        //Arrange
+        SimulatorPaymentService service = CreateService(new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(status))));
+
+        //Act
+        ErrorOr<PaymentInitiation> result = await service.CreatePaymentAsync(Guid.NewGuid(), 10m, "UAH", CancellationToken.None);
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentProviderResultUnknownErrorCode);
+        await Assert.That(PaymentErrors.IsProviderResultUnknown(result.FirstError)).IsTrue();
+    }
+
+    [Test]
+    public async ValueTask CreatePayment_ShouldReturnUnknownResult_WhenConnectionBreaks()
+    {
+        //Arrange
+        StubHandler handler = new((_, _) => throw new HttpRequestException(
+            HttpRequestError.ResponseEnded, "The response ended prematurely."
+        ));
+        SimulatorPaymentService service = CreateService(handler);
+
+        //Act
+        ErrorOr<PaymentInitiation> result = await service.CreatePaymentAsync(Guid.NewGuid(), 10m, "UAH", CancellationToken.None);
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentProviderResultUnknownErrorCode);
+    }
+
+    [Test]
+    [Arguments("{}")]
+    [Arguments("{\"paymentId\":\"\"}")]
+    [Arguments("{\"paymentId\":")]
+    public async ValueTask CreatePayment_ShouldReturnUnknownResult_WhenSuccessHasNoPaymentId(string body)
+    {
+        //Arrange
+        StubHandler handler = new((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+        }));
+        SimulatorPaymentService service = CreateService(handler);
+
+        //Act
+        ErrorOr<PaymentInitiation> result = await service.CreatePaymentAsync(Guid.NewGuid(), 10m, "UAH", CancellationToken.None);
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentProviderResultUnknownErrorCode);
     }
 
     private static SimulatorPaymentService CreateService(StubHandler handler, TimeSpan? timeout = null)

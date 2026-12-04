@@ -164,9 +164,10 @@ public sealed class PayForBookingHandler(
     )
     {
         ErrorOr<PaymentInitiation> initiation = await thisPaymentService.CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency, cancellationToken);
-        if(initiation.IsError && initiation.FirstError.Code == PaymentErrors.PaymentProviderTimeoutErrorCode)
+        if(initiation.IsError && PaymentErrors.IsProviderResultUnknown(initiation.FirstError))
         {
-            //The outcome is unknown, so the attempt stays pending and the next pay request resumes it.
+            //A timeout, a broken connection or a server error: the provider may have the payment. The attempt stays pending
+            //and the next pay request resumes it with the same idempotency key instead of starting a second payment.
             return initiation.Errors;
         }
 
