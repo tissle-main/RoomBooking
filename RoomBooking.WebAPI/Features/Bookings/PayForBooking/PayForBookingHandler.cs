@@ -59,6 +59,11 @@ public sealed class PayForBookingHandler(
             {
                 return converted.Errors;
             }
+            //A rate above 1 can make a storable price too large to store in the accounting currency; nothing is saved or sent then.
+            if(converted.Value.AmountTarget > PaymentAccounting.MaxStoredAmount)
+            {
+                return PaymentErrors.PaymentAmountOutOfRange(converted.Value.AmountTarget, PaymentAccounting.Currency);
+            }
             conversion = converted.Value;
         }
 

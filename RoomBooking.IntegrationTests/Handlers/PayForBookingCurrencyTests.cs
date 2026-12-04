@@ -1,4 +1,4 @@
-using ErrorOr;
+﻿using ErrorOr;
 using RoomBooking.Data;
 using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +12,7 @@ using RoomBooking.WebAPI.Features.Email.Options;
 using RoomBooking.WebAPI.Features.Email.Services;
 using RoomBooking.WebAPI.Features.ExchangeRates;
 using RoomBooking.WebAPI.Features.ExchangeRates.Services;
+using RoomBooking.WebAPI.Features.Payment;
 using RoomBooking.WebAPI.Features.Payment.Services;
 using RoomBooking.WebAPI.Features.Payment.Webhook;
 using RoomBooking.WebAPI.Features.Bookings.PayForBooking;
@@ -102,6 +103,32 @@ public sealed class PayForBookingCurrencyTests(AppFixture thisApp)
         BookingPaymentState state = await thisApp.ExecuteDbContextAsync(async db =>
             await db.Bookings.Where(item => item.Id == booking.Id).Select(item => item.PaymentState).SingleAsync(cancellationToken));
         await Assert.That(state).IsEqualTo(BookingPaymentState.PendingPayment);
+    }
+
+    /// <summary>
+    /// 1 EUR = 0.5 XXX, so 1 XXX = 2 EUR: the largest storable price converts to more EUR than the database stores. The payment is
+    /// refused before anything is saved or sent to the provider.
+    /// </summary>
+    [Test]
+    public async ValueTask Handler_ShouldNotStartPayment_WhenAmountInEurIsTooLargeToStore(CancellationToken cancellationToken)
+    {
+        //Arrange
+        (UserEntity user, BookingEntity booking) = await AddUserWithPendingBookingAsync(cancellationToken);
+        RecordingPaymentService payments = new();
+        TestExchangeRateProvider rates = new();
+        rates.Rates["XXX"] = 0.5m;
+
+        //Act
+        ErrorOr<PayForBookingResponse> result = await PayAsync(
+            user, booking, PaymentAccounting.MaxStoredAmount, "XXX", payments, rates, cancellationToken
+        );
+
+        //Assert
+        await Assert.That(result.FirstError.Code).IsEqualTo(PaymentErrors.PaymentAmountOutOfRangeErrorCode);
+        await Assert.That(result.FirstError.Type).IsEqualTo(ErrorType.Validation);
+        await Assert.That(payments.Charges).IsEmpty();
+        int attempts = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
+        await Assert.That(attempts).IsEqualTo(0);
     }
 
     [Test]

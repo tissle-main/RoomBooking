@@ -1,4 +1,5 @@
 using ErrorOr;
+using RoomBooking.WebAPI.Extensions;
 
 namespace RoomBooking.WebAPI.Features.Payment;
 
@@ -11,6 +12,17 @@ public static class PaymentErrors
     public const string WebhookSignatureInvalidErrorCode = "Payment.WebhookSignatureInvalid";
     public const string WebhookPayloadInvalidErrorCode = "Payment.WebhookPayloadInvalid";
     public const string PaymentConcurrentUpdateErrorCode = "Payment.ConcurrentUpdate";
+    public const string PaymentAmountOutOfRangeErrorCode = "Payment.AmountOutOfRange";
+
+    /// <summary>The price is storable, but converted to the accounting currency it is too large to store; reported against <c>price</c>.</summary>
+    public static Error PaymentAmountOutOfRange(decimal amountTarget, string targetCurrency)
+    {
+        return Error.Validation(
+            PaymentAmountOutOfRangeErrorCode,
+            $"The price converted to {targetCurrency} ({amountTarget} {targetCurrency}) exceeds the largest amount that can be stored ({PaymentAccounting.MaxStoredAmount} {targetCurrency}).",
+            new Dictionary<string, object> { [ErrorExtensions.PropertyNameMetadataKey] = nameof(Bookings.PayForBooking.PayForBookingCommand.Price) }
+        );
+    }
 
     public static Error PaymentInProgress(Guid bookingId)
     {
