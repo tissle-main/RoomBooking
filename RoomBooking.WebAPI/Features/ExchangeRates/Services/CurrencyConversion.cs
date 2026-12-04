@@ -29,10 +29,10 @@ public sealed record class CurrencyConversion(
         return Math.Round(amount * rate, AmountDecimals, MidpointRounding.AwayFromZero);
     }
 
-    /// <summary>Repeats the calculation from the values stored on the attempt.</summary>
-    public static decimal Recalculate(PaymentAttemptEntity attempt)
+    /// <summary>Repeats the calculation from the values stored on the attempt; <c>null</c> for an older attempt whose rate is unknown.</summary>
+    public static decimal? Recalculate(PaymentAttemptEntity attempt)
     {
-        return Calculate(attempt.Amount, attempt.ExchangeRate);
+        return attempt.ExchangeRate is decimal rate ? Calculate(attempt.Amount, rate) : null;
     }
 
     public void ApplyTo(PaymentAttemptEntity attempt)

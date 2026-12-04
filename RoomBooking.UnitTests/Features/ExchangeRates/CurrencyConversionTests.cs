@@ -49,7 +49,7 @@ public sealed class CurrencyConversionTests
         conversion.ApplyTo(attempt);
 
         //Act
-        decimal recalculated = CurrencyConversion.Recalculate(attempt);
+        decimal? recalculated = CurrencyConversion.Recalculate(attempt);
 
         //Assert
         await Assert.That(recalculated).IsEqualTo(80.00m);

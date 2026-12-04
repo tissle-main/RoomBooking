@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using RoomBooking.WebAPI.Features.Payment.Export;
 using RoomBooking.WebAPI.Features.Payment.Export.Services;
 
@@ -54,6 +54,18 @@ public sealed class CsvPaymentExportWriterTests
 
         //Assert
         await Assert.That(csv).EndsWith(",80.00,true\r\n");
+    }
+
+    /// <summary>An older payment in another currency than EUR, made before rates were stored: its amount in EUR is unknown, not zero.</summary>
+    [Test]
+    public async ValueTask Write_ShouldWriteUnknown_WhenAmountInEurIsUnknown()
+    {
+        //Act
+        string csv = WriteText([UsdRow with { ExchangeRate = null, AmountEur = null }]);
+
+        //Assert
+        await Assert.That(csv).EndsWith(",100.00,USD,unknown,unknown,false\r\n");
+        await Assert.That(csv.Split("\r\n")[0]).IsEqualTo(Header);
     }
 
     [Test]

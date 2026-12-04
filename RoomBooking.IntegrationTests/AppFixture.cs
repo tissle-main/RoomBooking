@@ -85,6 +85,16 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         }
     }
 
+    /// <summary>
+    /// Options for another database <paramref name="database"/> on the same SQL Server, for tests that need a database of their own
+    /// (for example, one migrated only to an older migration). The test creates and deletes it.
+    /// </summary>
+    public DbContextOptions<AppDbContext> CreateDbOptions(string database)
+    {
+        SqlConnectionStringBuilder builder = new(ConnectionString) { InitialCatalog = database };
+        return new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(builder.ConnectionString).Options;
+    }
+
     /// <summary>A context for running a handler in the test process, against the same database the Web API uses.</summary>
     public AppDbContext CreateDbContext()
     {

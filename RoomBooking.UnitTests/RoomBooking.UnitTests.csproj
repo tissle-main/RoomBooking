@@ -14,6 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="..\RoomBooking.WebAPI\RoomBooking.WebAPI.csproj" />
     <ProjectReference Include="..\RoomBooking.Testing\RoomBooking.Testing.csproj" />
+    <ProjectReference Include="..\RoomBooking.PaymentSimulator\RoomBooking.PaymentSimulator.csproj" />
   </ItemGroup>
 
 </Project>

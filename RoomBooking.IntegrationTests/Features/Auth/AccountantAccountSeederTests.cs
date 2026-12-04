@@ -1,4 +1,7 @@
-using System.Net;
+﻿using System.Net;
+using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Logging;
 using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -55,19 +58,57 @@ public sealed class AccountantAccountSeederTests(AppFixture thisApp)
     }
 
     [Test]
-    public async ValueTask Seed_ShouldGiveRoleAndKeepPassword_WhenUserAlreadyExists(CancellationToken cancellationToken)
+    public async ValueTask Seed_ShouldLeaveRegularUserUnchangedAndLogConflict_WhenEmailIsTaken(CancellationToken cancellationToken)
+    {
+        //Arrange: a regular user registered with the address before the accountant account was created.
+        await thisApp.ResetAsync(cancellationToken);
+        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
+        CapturingLoggerProvider logs = new();
+
+        //Act
+        await SeedAsync(new AccountantAccountOptions { Email = user.Email, Password = "Another1Password" }, logs);
+
+        //Assert: the user keeps their password and gets no role; the conflict is reported.
+        (int users, int roles) = await CountAccountsAsync(cancellationToken);
+        await Assert.That(users).IsEqualTo(1);
+        await Assert.That(roles).IsEqualTo(0);
+        await thisApp.AuthenticateAsAsync(user, password, cancellationToken);
+        using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(new DateOnly(2020, 1, 15), cancellationToken);
+        await response.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
+        CapturingLoggerProvider.Entry[] errors = logs.Entries.Where(entry => entry.Level == LogLevel.Error).ToArray();
+        await Assert.That(errors.Length).IsEqualTo(1);
+        await Assert.That(errors[0].Message).Contains(user.Email!).And.Contains(user.Id.ToString());
+    }
+
+    [Test]
+    public async ValueTask Seed_ShouldNotLogConflict_WhenAccountantAccountExists(CancellationToken cancellationToken)
     {
         //Arrange
         await thisApp.ResetAsync(cancellationToken);
-        (UserEntity user, string password) = await thisApp.AddUserAsync(cancellationToken);
+        AccountantAccountOptions options = new() { Email = TestUsers.UniqueEmail(), Password = TestUsers.ValidPassword };
+        await SeedAsync(options);
+        CapturingLoggerProvider logs = new();
 
         //Act
-        await SeedAsync(new AccountantAccountOptions { Email = user.Email, Password = "Another1Password" });
+        await SeedAsync(options, logs);
 
-        //Assert: the user signs in with the old password and is now an accountant.
-        await thisApp.AuthenticateAsAsync(user, password, cancellationToken);
-        using HttpResponseMessage response = await thisApp.HttpClient.SendExportPaymentsAsync(new DateOnly(2020, 1, 15), cancellationToken);
-        await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
+        //Assert
+        await Assert.That(logs.Entries.Any(entry => entry.Level >= LogLevel.Warning)).IsFalse();
+    }
+
+    /// <summary>The role is given in the same transaction that creates the account, so a failure leaves no account without it.</summary>
+    [Test]
+    public async ValueTask Seed_ShouldCreateNoAccount_WhenRoleCannotBeGiven(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        AccountantAccountOptions options = new() { Email = TestUsers.UniqueEmail(), Password = TestUsers.ValidPassword };
+
+        //Act, Assert
+        await Assert.That(async () => await SeedAsync(options, failUserUpdateAfterCreate: true)).Throws<InvalidOperationException>();
+        (int users, int roles) = await CountAccountsAsync(cancellationToken);
+        await Assert.That(users).IsEqualTo(0);
+        await Assert.That(roles).IsEqualTo(0);
     }
 
     [Test]
@@ -101,18 +142,67 @@ public sealed class AccountantAccountSeederTests(AppFixture thisApp)
     }
 
     /// <summary>Runs the seeder with the Web API's Identity setup (<see cref="IdentityServiceCollectionExtensions.AddRoomBookingIdentity"/>).</summary>
-    private async ValueTask SeedAsync(AccountantAccountOptions options)
+    /// <param name="logs">Receives the seeder's log entries.</param>
+    /// <param name="failUserUpdateAfterCreate">
+    /// Rejects every save of the user after the one that creates it, as a failure while giving the role would.
+    /// </param>
+    private async ValueTask SeedAsync(AccountantAccountOptions options, CapturingLoggerProvider? logs = null, bool failUserUpdateAfterCreate = false)
     {
         ServiceCollection services = new();
-        services.AddLogging();
+        services.AddLogging(logging =>
+        {
+            if(logs is not null)
+            {
+                logging.AddProvider(logs);
+            }
+        });
         services.AddScoped(_ => thisApp.CreateDbContext());
-        services.AddRoomBookingIdentity();
+        IdentityBuilder identity = services.AddRoomBookingIdentity();
+        if(failUserUpdateAfterCreate)
+        {
+            identity.AddUserValidator<FailAfterFirstValidationUserValidator>();
+        }
         services.AddSingleton<IOptions<AccountantAccountOptions>>(MsOptions.Create(options));
         services.AddScoped<AccountantAccountSeeder>();
 
         await using ServiceProvider provider = services.BuildServiceProvider();
         await using AsyncServiceScope scope = provider.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AccountantAccountSeeder>().SeedAsync();
+    }
+
+    /// <summary>Accepts the user when it is created (the first validation) and rejects every later update, such as adding a role.</summary>
+    private sealed class FailAfterFirstValidationUserValidator : IUserValidator<UserEntity>
+    {
+        private int validations;
+
+        public Task<IdentityResult> ValidateAsync(UserManager<UserEntity> manager, UserEntity user)
+        {
+            return Task.FromResult(Interlocked.Increment(ref validations) == 1
+                ? IdentityResult.Success
+                : IdentityResult.Failed(new IdentityError { Code = "Test", Description = "Rejected by the test." }));
+        }
+    }
+
+    /// <summary>Keeps every log entry written through it.</summary>
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public sealed record class Entry(LogLevel Level, string Message);
+
+        private readonly ConcurrentQueue<Entry> entries = new();
+        public IReadOnlyCollection<Entry> Entries => entries.ToArray();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(entries);
+        public void Dispose() { }
+
+        private sealed class Logger(ConcurrentQueue<Entry> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                entries.Enqueue(new Entry(logLevel, formatter(state, exception)));
+            }
+        }
     }
 
     private async ValueTask<UserEntity> GetUserAsync(string email, CancellationToken cancellationToken)

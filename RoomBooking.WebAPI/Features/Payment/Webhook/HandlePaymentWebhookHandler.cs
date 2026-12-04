@@ -27,13 +27,61 @@ public sealed class HandlePaymentWebhookHandler(
     private const int SqlUniqueIndexViolation = 2601;
 
     #region ICommandHandler<HandlePaymentWebhookCommand, ErrorOr<PaymentWebhookResponse>>
+    /// <summary>
+    /// Processes the event in one transaction under the lock of the booking's room (<see cref="RoomLock"/>), the same lock creating a
+    /// booking and paying again take: a success checks the period and confirms the booking while no other request can take it.
+    /// Failures take the lock too, so every event follows one path; the room is held only for a few milliseconds.
+    /// </summary>
     public async ValueTask<ErrorOr<PaymentWebhookResponse>> Handle(HandlePaymentWebhookCommand command, CancellationToken cancellationToken)
     {
-        bool alreadyProcessed = await thisDbContext.PaymentWebhookEvents.AnyAsync(e => e.ProviderEventId == command.EventId, cancellationToken);
-        if(alreadyProcessed)
+        //A quick answer to a repeated delivery without taking the lock; checked again under the lock.
+        if(await IsProcessedAsync(command.EventId, cancellationToken))
         {
-            thisLogger.LogInformation("Payment webhook event {EventId} was already processed.", command.EventId);
-            return new PaymentWebhookResponse(command.EventId, PaymentWebhookOutcome.Duplicate);
+            return Duplicate(command.EventId);
+        }
+
+        //A booking never moves to another room, so its room can be read before the lock.
+        Guid? roomId = await thisDbContext.PaymentAttempts.AsNoTracking()
+            .Where(a => a.ProviderPaymentId == command.PaymentId)
+            .Select(a => (Guid?)a.Booking!.RoomId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if(roomId is null)
+        {
+            return UnknownPayment(command);
+        }
+
+        return await thisDbContext.ExecuteUnderRoomLockAsync(
+            roomId.Value,
+            (_, attemptCancellationToken) => ApplyAsync(command, attemptCancellationToken),
+            cancellationToken
+        );
+    }
+    #endregion
+
+    private async Task<bool> IsProcessedAsync(string eventId, CancellationToken cancellationToken)
+    {
+        return await thisDbContext.PaymentWebhookEvents.AnyAsync(e => e.ProviderEventId == eventId, cancellationToken);
+    }
+
+    private PaymentWebhookResponse Duplicate(string eventId)
+    {
+        thisLogger.LogInformation("Payment webhook event {EventId} was already processed.", eventId);
+        return new PaymentWebhookResponse(eventId, PaymentWebhookOutcome.Duplicate);
+    }
+
+    private Error UnknownPayment(HandlePaymentWebhookCommand command)
+    {
+        thisLogger.LogWarning("Payment webhook event {EventId} refers to unknown payment {PaymentId}.", command.EventId, command.PaymentId);
+        return PaymentErrors.PaymentNotFound(command.PaymentId);
+    }
+
+    /// <summary>Runs under the room's lock and reads everything it changes after the lock is taken.</summary>
+    private async Task<ErrorOr<PaymentWebhookResponse>> ApplyAsync(HandlePaymentWebhookCommand command, CancellationToken cancellationToken)
+    {
+        //Deliveries of the same event are for the same room, so a parallel one has either finished before this one got the lock or waits for it.
+        if(await IsProcessedAsync(command.EventId, cancellationToken))
+        {
+            return Duplicate(command.EventId);
         }
 
         PaymentAttemptEntity? attempt = await thisDbContext.PaymentAttempts
@@ -42,8 +90,7 @@ public sealed class HandlePaymentWebhookHandler(
             .FirstOrDefaultAsync(a => a.ProviderPaymentId == command.PaymentId, cancellationToken);
         if(attempt?.Booking is not BookingEntity booking)
         {
-            thisLogger.LogWarning("Payment webhook event {EventId} refers to unknown payment {PaymentId}.", command.EventId, command.PaymentId);
-            return PaymentErrors.PaymentNotFound(command.PaymentId);
+            return UnknownPayment(command);
         }
 
         DateTime now = thisTimeProvider.GetUtcNow().UtcDateTime;
@@ -66,13 +113,16 @@ public sealed class HandlePaymentWebhookHandler(
         }
         catch(DbUpdateConcurrencyException)
         {
-            //Another event for the same attempt was saved in between; the provider retries and the next delivery sees the new state.
+            //The attempt was changed outside the room's lock (a resumed pay request saved the provider's id) in between.
+            //The error rolls the transaction back; the provider retries and the next delivery sees the new state.
             return PaymentErrors.PaymentConcurrentUpdate(command.PaymentId);
         }
         catch(DbUpdateException exception) when (exception.InnerException is SqlException { Number: SqlUniqueConstraintViolation or SqlUniqueIndexViolation })
         {
-            //A parallel delivery of the same event won the race and nothing from this one was saved.
-            return new PaymentWebhookResponse(command.EventId, PaymentWebhookOutcome.Duplicate);
+            //A second guard: parallel deliveries of the same event already wait for each other on the room's lock. This is an error,
+            //not a duplicate, so the transaction is rolled back with whatever part of the batch did run; the provider's next
+            //delivery is answered as a duplicate.
+            return PaymentErrors.PaymentConcurrentUpdate(command.PaymentId);
         }
 
         return new PaymentWebhookResponse(
@@ -80,7 +130,6 @@ public sealed class HandlePaymentWebhookHandler(
             outcome == PaymentWebhookEventOutcome.Applied ? PaymentWebhookOutcome.Applied : PaymentWebhookOutcome.Ignored
         );
     }
-    #endregion
 
     private async ValueTask<PaymentWebhookEventOutcome> ApplySuccessAsync(
         PaymentAttemptEntity attempt,

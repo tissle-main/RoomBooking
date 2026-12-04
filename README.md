@@ -42,7 +42,7 @@ dotnet user-secrets set "Email:Smtp:Password" "smtp-password" --project .\RoomBo
 dotnet user-secrets set "Email:Smtp:EnableSsl" "true" --project .\RoomBooking.AppHost
 ```
 
-Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds.
+Email configuration is optional. Without an SMTP host and sender address, bookings still work and the outbox retains pending messages until SMTP is configured. Confirmation emails are queued for bookings that need no payment and after a required payment succeeds. Every Web API instance runs the outbox worker on the same table: a worker first claims an email in one statement (`ClaimId`, `ClaimedUntil` 5 minutes ahead, `UPDLOCK, READPAST`), so two instances never send the same email at once, and only the claim's holder records the result. Sending is limited to 60 seconds; a worker that stops while sending leaves the claim to expire, and then the email is sent by any worker. Delivery is still at least once: an email sent by a worker that stopped before recording it is sent again.
 
 ### Support address
 
@@ -56,7 +56,7 @@ dotnet user-secrets set "Email:Support:Address" "support@example.com" --project 
 
 Payment is asynchronous. `POST /api/bookings/pay` creates a payment attempt, registers it with the provider, and answers `202 Accepted` with `attemptId` and `providerPaymentId`. The booking stays in `PendingPayment`. The provider reports the result later at `POST /api/payments/webhook`:
 
-- A booking has at most one `Pending` attempt (a filtered unique index on `PaymentAttempts.BookingId`), so two pay requests sent at once (a double click) start one payment. The attempt id is sent to the provider as the `Idempotency-Key`. If the provider does not answer in time, the request returns `400 Payment.ProviderTimeout` and the attempt stays `Pending` without a provider payment id; the next pay request for the booking resends the same attempt with the same key instead of creating a new one, and the provider answers with the payment it already has. A pending attempt that already has a provider payment id returns `409 Payment.InProgress`.
+- A booking has at most one `Pending` attempt (a filtered unique index on `PaymentAttempts.BookingId`), so two pay requests sent at once (a double click) start one payment. The attempt id is sent to the provider as the `Idempotency-Key`. If the provider does not answer in time, the request returns `400 Payment.ProviderTimeout`; if the connection breaks, the provider answers with a server error (or 408/409/429) or its answer has no payment id, it returns `400 Payment.ProviderResultUnknown`. In both cases the provider may already have the payment, so the attempt stays `Pending` without a provider payment id; only a clear refusal (another 4xx) marks it failed. Then the next pay request for the booking resends the same attempt with the same key instead of creating a new one, and the provider answers with the payment it already has. A pending attempt that already has a provider payment id returns `409 Payment.InProgress`.
 - A booking can be paid only while its 15-minute hold (`PendingPaymentExpireAt`) is active. Paying an expired booking returns `409 Conflict`, because the period is no longer reserved.
 - `payment.succeeded` marks the attempt `Succeeded`. If the booking is not cancelled and its hold has not expired, the booking becomes `PaymentSucceded`, `PaymentTime` is set, and the confirmation email is queued. A success that arrives after the hold expired is recorded but does not confirm the booking: the booking stays expired, the customer gets no confirmation, and one email with the subject `Запізніла оплата бронювання` (late booking payment) is queued to the support address. It contains the booking id, the payment attempt id, the provider payment id, and the time the confirmation was received (UTC), so the payment can be found and refunded. The email is queued in the same transaction as the event, so repeated deliveries of the event, or a second success for the same attempt, do not queue another one.
 - `payment.failed` marks the attempt `Failed` and the booking `PaymentFailed`. A failure that arrives after a success of the same attempt is recorded and ignored.
@@ -193,9 +193,11 @@ The file is written by the `IPaymentExportWriter` service, registered as `CsvPay
 | `confirmed_at_utc` | `2020-01-15T09:30:00.0000000Z` | `PaymentAttempts.CompletedAt`, ISO 8601 UTC |
 | `amount` | `100.00` | the amount charged, in `currency` |
 | `currency` | `USD` | |
-| `exchange_rate` | `0.800000000000` | EUR per 1 unit of `currency`, 12 decimals |
-| `amount_eur` | `80.00` | `AmountTarget`, fixed when the payment was created |
+| `exchange_rate` | `0.800000000000` | EUR per 1 unit of `currency`, 12 decimals; `unknown` when the rate was never stored (see below) |
+| `amount_eur` | `80.00` | `AmountTarget`, fixed when the payment was created; `unknown` when the rate was never stored (see below) |
 | `late_payment` | `false` | `true` when the payment was confirmed after the booking's 15-minute payment hold had ended (`Bookings.PendingPaymentExpireAt <= CompletedAt`, the same rule the webhook uses): the booking was not confirmed, support got the `Запізніла оплата бронювання` email, and the money has to be refunded. A payment for a period taken by another booking is not marked here. |
+
+**Payments made before rates were stored.** Migration `AddPaymentCurrencyConversion` gave older attempts a rate of `0` and an amount in EUR of `0.00`, which an export would show as a real amount. Migration `FillLegacyPaymentConversion` fixes them: an older payment in EUR gets the rate `1`, `AmountTarget` = `Amount` and the source `Identity`, as a new one does; for an older payment in another currency the rate of its day is unknown, so its four conversion columns are `NULL` (`ExchangeRateSource IS NULL` marks such a row) and the export writes `unknown` in `exchange_rate` and `amount_eur`. A check constraint keeps the four columns either all filled or all `NULL`. Before summing `amount_eur`, leave out or convert the `unknown` rows yourself.
 
 ### Control dataset
 
@@ -240,6 +242,17 @@ dotnet user-secrets set "Parameters:accountant-password" "replace-with-letters-a
 
 The password must meet the login rules: at least 8 characters, letters and digits only, with a lower-case letter, an upper-case letter, and a digit. A password that breaks them stops the Web API at startup with an error that names the rule.
 
+**The role goes only to the account created for the accountant.** The Web API gives the `Accountant` role together with creating the account, in one transaction, and never to an account that already exists. If a regular user registered with the configured address first, that user keeps their rights, no accountant account is created, and every startup logs an error that names the address and the user's id. Configure another `Accountant:Email`, or, if the account really is the accountant's, give it the role as shown below.
+
+Before this rule an existing account with the configured address got the role at startup. To review who holds the role now, run in DbGate:
+
+```sql
+SELECT u.Id, u.Email
+FROM AspNetUsers u
+JOIN AspNetUserRoles ur ON ur.UserId = u.Id
+JOIN AspNetRoles r ON r.Id = ur.RoleId AND r.NormalizedName = 'ACCOUNTANT';
+```
+
 **Other accountants.** The `Accountant` role is created by a migration (`RoleEntityConfiguration`, fixed id `70c9a82a-7e54-4222-a7ac-38de6fca92b4`), so every database has it. There is no API for giving roles yet; an administrator gives it in the database, for example in DbGate:
 
 ```sql
@@ -265,7 +278,9 @@ The refresh token is stored in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
 
 A room holds at most one active booking for any moment, also when many requests for it arrive at once and when they are spread over several Web API instances. `CreateBooking` checks the period and saves the booking in one transaction that first takes an update lock on the room's row (`UPDLOCK`). The lock lives in SQL Server, so requests for the same room wait for each other whichever instance takes them; requests for other rooms are not blocked. Periods that only touch (10:00–11:00 and 11:00–12:00) do not overlap. A request waits for the room's lock at most 5 seconds (`LOCK_TIMEOUT`); after that it gets `409 Booking.RoomBusy` and may be retried. Normally the wait is a few milliseconds, so this happens only when the database is overloaded or a transaction is stuck.
 
-`ConcurrentBookingTests` send 20 requests from 20 users at the same moment, either all to one instance or alternating between two instances on the same database (the AppHost starts the second one when `WebApi:SecondInstance` is `true`, which `appsettings.Testing.json` sets):
+The same rule covers every operation that takes a period, through one helper (`RoomLock.ExecuteUnderRoomLockAsync`): paying again after a failed payment and a `payment.succeeded` webhook also check the period and take it in one transaction under the lock of the same room. A failed payment releases the period, so without the lock a retried payment or a late success could take it at the same moment as a new booking. Remote calls (the exchange rate and the payment provider) are made outside the lock.
+
+`ConcurrentBookingTests` send 20 requests from 20 users at the same moment, either all to one instance or alternating between two instances on the same database (the AppHost starts the second one when `WebApi:SecondInstance` is `true`, which `appsettings.Testing.json` sets). Other tests race 19 such requests against a retried payment or a success webhook for a booking whose payment failed, and check that the retry and the webhook wait for a room lock held by the test:
 
 ```powershell
 dotnet run --project .\RoomBooking.IntegrationTests -- --treenode-filter "/*/*/ConcurrentBookingTests/*"

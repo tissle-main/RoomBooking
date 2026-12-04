@@ -120,7 +120,7 @@ public sealed class ExportPaymentsClockTests(AppFixture thisApp)
         //Assert
         PaymentExportRow[] rows = await ExportAsync(Day, cancellationToken);
         await Assert.That(rows.Select(row => row.PaymentId)).IsEquivalentTo([firstAsText.Id, lastAsText.Id], CollectionOrdering.Matching);
-        await Assert.That(rows.Select(row => row.AmountEur)).IsEquivalentTo([80.00m, 20.00m], CollectionOrdering.Matching);
+        await Assert.That(rows.Select(row => row.AmountEur)).IsEquivalentTo([(decimal?)80.00m, 20.00m], CollectionOrdering.Matching);
     }
 
     [Test]

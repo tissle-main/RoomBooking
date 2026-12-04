@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Globalization;
 using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -135,6 +135,46 @@ public sealed class ExportPaymentsTests(AppFixture thisApp)
         await Assert.That(usdRow[2]).IsEqualTo(usdBooking.Id.ToString());
         await Assert.That(string.Join(',', usdRow[4..])).IsEqualTo("100.00,USD,0.800000000000,80.00,false");
         await Assert.That(SumEur(rows)).IsEqualTo(100.00m);
+    }
+
+    /// <summary>
+    /// Payments made before rates were stored: one in EUR, filled by the migration with the rate 1, and one in USD, whose rate is
+    /// unknown and stays null. The USD one is exported with <c>unknown</c> instead of a rate and an amount in EUR.
+    /// </summary>
+    [Test]
+    public async ValueTask LegacyPayments_ShouldExportUnknownEurAmountOnlyWithoutRate(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await PrepareAsync(cancellationToken);
+        (UserEntity user, _) = await thisApp.AddUserAsync(cancellationToken);
+        RoomEntity room = await thisApp.AddRoomAsync(isFree: false, cancellationToken);
+        BookingEntity booking = await AddPendingBookingAsync(room, user, TestBookings.DefaultStart, cancellationToken);
+        DateOnly day = new(2020, 1, 20);
+        DateTime confirmedAt = day.ToDateTime(new TimeOnly(9, 0), DateTimeKind.Utc);
+        PaymentAttemptEntity eur = new()
+        {
+            BookingId = booking.Id, ProviderPaymentId = "pay_legacy_eur", Amount = 20m, Currency = "EUR",
+            AmountTarget = 20m, ExchangeRate = 1m, ExchangeRateDate = day, ExchangeRateSource = "Identity",
+            Status = PaymentAttemptStatus.Succeeded, CreatedAt = confirmedAt, CompletedAt = confirmedAt
+        };
+        PaymentAttemptEntity usd = new()
+        {
+            BookingId = booking.Id, ProviderPaymentId = "pay_legacy_usd", Amount = 100m, Currency = "USD",
+            Status = PaymentAttemptStatus.Succeeded, CreatedAt = confirmedAt, CompletedAt = confirmedAt.AddMinutes(1)
+        };
+        await thisApp.ExecuteDbContextAsync(async db =>
+        {
+            await db.PaymentAttempts.AddRangeAsync([eur, usd], cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+        });
+
+        //Act
+        string[][] rows = await ExportRowsAsync(day, cancellationToken);
+
+        //Assert
+        await Assert.That(rows.Length).IsEqualTo(2);
+        await Assert.That(string.Join(',', rows[0][4..])).IsEqualTo("20.00,EUR,1.000000000000,20.00,false");
+        await Assert.That(string.Join(',', rows[1][4..])).IsEqualTo("100.00,USD,unknown,unknown,false");
     }
 
     [Test]

@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261204085529_AddAccountantRole";
+    public override string LastMigrationId => "20261204152636_AddEmailOutboxClaim";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -187,6 +187,12 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<Guid?>("ClaimId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTime?>("ClaimedUntil")
+                    .HasColumnType("datetime2");
+
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("datetime2");
 
@@ -227,7 +233,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
-                b.Property<decimal>("AmountTarget")
+                b.Property<decimal?>("AmountTarget")
                     .HasPrecision(18, 2)
                     .HasColumnType("decimal(18,2)");
 
@@ -245,15 +251,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(3)
                     .HasColumnType("nvarchar(3)");
 
-                b.Property<decimal>("ExchangeRate")
+                b.Property<decimal?>("ExchangeRate")
                     .HasPrecision(28, 12)
                     .HasColumnType("decimal(28,12)");
 
-                b.Property<DateOnly>("ExchangeRateDate")
+                b.Property<DateOnly?>("ExchangeRateDate")
                     .HasColumnType("date");
 
                 b.Property<string>("ExchangeRateSource")
-                    .IsRequired()
                     .HasMaxLength(50)
                     .HasColumnType("nvarchar(50)");
 
@@ -289,7 +294,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex(new[] { "CompletedAt" }, "IX_PaymentAttempts_CompletedAt_Succeeded")
                     .HasFilter("[Status] = 1");
 
-                b.ToTable("PaymentAttempts");
+                b.ToTable("PaymentAttempts", t =>
+                    {
+                        t.HasCheckConstraint("CK_PaymentAttempts_Conversion_WholeOrNone", "([AmountTarget] IS NULL AND [ExchangeRate] IS NULL AND [ExchangeRateDate] IS NULL AND [ExchangeRateSource] IS NULL) OR ([AmountTarget] IS NOT NULL AND [ExchangeRate] IS NOT NULL AND [ExchangeRateDate] IS NOT NULL AND [ExchangeRateSource] IS NOT NULL)");
+                    });
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentWebhookEventEntity", b =>

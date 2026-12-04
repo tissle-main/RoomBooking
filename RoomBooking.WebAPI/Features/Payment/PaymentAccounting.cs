@@ -9,4 +9,12 @@ public static class PaymentAccounting
     /// <c>CurrencyConversion.ApplyTo</c>, and read it in <c>PayForBookingResponse.From</c>; reports then group <c>AmountTarget</c> by it.
     /// </summary>
     public const string Currency = "EUR";
+
+    /// <summary>The smallest amount a payment may have, in its own currency: a payment of zero pays for nothing.</summary>
+    public const decimal MinAmount = 0.01m;
+    /// <summary>
+    /// The largest amount the database stores (<c>decimal(18,2)</c>), both for the amount in the payment's currency and for the
+    /// amount converted to <see cref="Currency"/>.
+    /// </summary>
+    public const decimal MaxStoredAmount = 9_999_999_999_999_999.99m;
 }

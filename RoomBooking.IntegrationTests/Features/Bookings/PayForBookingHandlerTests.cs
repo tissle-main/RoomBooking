@@ -1,4 +1,4 @@
-using RoomBooking.Testing;
+﻿using RoomBooking.Testing;
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Bookings;
@@ -342,6 +342,35 @@ public sealed class PayForBookingHandlerTests(AppFixture thisApp)
 
         //Assert
         await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
+    }
+
+    /// <summary>
+    /// A price with more decimals than are stored, or of zero, is rejected before the rate is asked and the provider is called:
+    /// no attempt is saved, so the provider has no payment and the booking keeps its state.
+    /// </summary>
+    [Test]
+    [Arguments("100.005")]
+    [Arguments("0")]
+    public async ValueTask Handler_ShouldRejectPriceBeforeStartingPayment_WhenPriceIsNotStorable(string price, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        (_, BookingEntity seededBooking) = await thisApp.AddUserWithPendingBookingAsync(cancellationToken);
+        PayForBookingCommand command = TestCommands.PayForBooking(seededBooking.Id) with
+        {
+            Price = decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture),
+            Currency = "USD"
+        };
+
+        //Act
+        using HttpResponseMessage message = await thisApp.HttpClient.SendPayForBookingAsync(command, cancellationToken);
+        HttpValidationProblemDetails? problem = await message.Content.ReadFromJsonAsync<HttpValidationProblemDetails>(cancellationToken);
+
+        //Assert
+        await message.ShouldHaveStatusAsync(HttpStatusCode.UnprocessableEntity);
+        await Assert.That(problem!.Errors.Keys).IsEquivalentTo(["price"]);
+        int attemptCount = await thisApp.ExecuteDbContextAsync(async db => await db.PaymentAttempts.CountAsync(cancellationToken));
+        await Assert.That(attemptCount).IsEqualTo(0);
     }
 
     /// <summary>The API runs with the fixed test rate 1 EUR = 1.25 USD, so 1 USD = 0.8 EUR (see the AppHost appsettings.Testing.json).</summary>

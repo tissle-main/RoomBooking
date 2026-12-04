@@ -103,10 +103,10 @@ HTTPS redirection
 | `ProviderPaymentId` | string? | ≤ 100, **unique index** (NULL допускається до відповіді провайдера, а також після тайм-ауту провайдера — до відновлення спроби, див. 7.1) |
 | `Amount` | decimal(18,2) | required |
 | `Currency` | string | required, ≤ 3. Валюта, в якій провайдер списує `Amount` |
-| `AmountTarget` | decimal(18,2) | required. Облікова сума в EUR (`PaymentAccounting.Currency`), зафіксована при створенні спроби (див. 7.3) |
-| `ExchangeRate` | decimal(28,12) | required. Курс «1 `Currency` = `ExchangeRate` EUR»; для EUR — `1` |
-| `ExchangeRateDate` | date | required. Дата курсу з відповіді провайдера курсів (може бути раніше за дату платежу — вихідні, свята); для EUR — дата створення спроби (UTC) |
-| `ExchangeRateSource` | string(50) | required. `Frankfurter:blended`, `Frankfurter:{providers}`, `Fixed` або `Identity` (EUR) |
+| `AmountTarget` | decimal(18,2) | nullable (див. нижче). Облікова сума в EUR (`PaymentAccounting.Currency`), зафіксована при створенні спроби (див. 7.3) |
+| `ExchangeRate` | decimal(28,12) | nullable. Курс «1 `Currency` = `ExchangeRate` EUR»; для EUR — `1` |
+| `ExchangeRateDate` | date | nullable. Дата курсу з відповіді провайдера курсів (може бути раніше за дату платежу — вихідні, свята); для EUR — дата створення спроби (UTC) |
+| `ExchangeRateSource` | string(50) | nullable. `Frankfurter:blended`, `Frankfurter:{providers}`, `Fixed` або `Identity` (EUR). Чотири поля конвертації заповнені всі або жодне (`CK_PaymentAttempts_Conversion_WholeOrNone`). Нова спроба завжди має всі; `NULL` — лише стара спроба не в EUR, створена до збереження курсів: її сума в EUR невідома (міграція `FillLegacyPaymentConversion`; старі спроби в EUR вона заповнила курсом `1`, `AmountTarget = Amount`, джерелом `Identity` і датою створення) |
 | `Status` | enum | `Pending=0`, `Succeeded=1`, `Failed=2` |
 | `CreatedAt`, `CompletedAt` | DateTime / DateTime? | |
 | `FailureReason` | string? | ≤ 1000 |
@@ -134,6 +134,7 @@ HTTPS redirection
 | `SentAt` | DateTime? | `NULL` = ще не відправлено |
 | `Attempts` | int | кількість невдалих спроб |
 | `LastError` | string? | ≤ 4000 (обрізається) |
+| `ClaimId`, `ClaimedUntil` | Guid?, DateTime? | закріплення за воркером, що зараз надсилає лист (див. 9.2); `NULL` — ніхто не тримає |
 
 **RefreshToken** (`RefreshTokens`)
 
@@ -174,7 +175,7 @@ stateDiagram-v2
 
 - `Cancelled` — окремий прапорець, може стати `true` з `NotRequired`, `PaymentSucceded`, а також з `PendingPayment`/`PaymentFailed`, поки холд не прострочено. Повернення з `Cancelled = true` немає.
 - Холд **ніколи не продовжується** (нова спроба оплати не зсуває `PendingPaymentExpireAt`).
-- Тайм-аут провайдера (`Payment.ProviderTimeout`) стан бронювання **не змінює** — результат невідомий, бронювання лишається `PendingPayment`.
+- Тайм-аут провайдера (`Payment.ProviderTimeout`) і невідомий результат (`Payment.ProviderResultUnknown`: розрив з'єднання, 5xx, 408/409/429, відповідь без id платежу) стан бронювання **не змінюють** — провайдер міг платіж прийняти, бронювання лишається `PendingPayment`.
 - Бронювання ніколи не видаляються; прострочені холди лишаються в БД у стані `PendingPayment`/`PaymentFailed`.
 
 ### 2.4 Машина станів `PaymentAttempt.Status`
@@ -238,7 +239,7 @@ stateDiagram-v2
 | `Booking.NotFound` | NotFound → 404 | cancel, pay, calendar |
 | `Booking.AccessDenied` | Forbidden → 403 | cancel, pay, calendar |
 | `Booking.Overlaps` | Conflict → 409 | create booking |
-| `Booking.RoomBusy` | Conflict → 409 | create booking (кімнату довше за 5 с тримають інші запити; можна повторити) |
+| `Booking.RoomBusy` | Conflict → 409 | create booking, pay, webhook (кімнату довше за 5 с тримають інші запити; можна повторити) |
 | `Booking.CannotBePaid` | Conflict → 409 | pay |
 | `Booking.SlotTaken` | Conflict → 409 | pay (період зайняв інший після невдалої оплати) |
 | `Booking.CannotBeCancelled` | Conflict → 409 | cancel |
@@ -247,10 +248,12 @@ stateDiagram-v2
 | `Payment.InProgress` | Conflict → 409 | pay |
 | `Payment.ProviderUnavailable` | Failure → 400 | pay |
 | `Payment.ProviderTimeout` | Failure → 400 | pay (провайдер не відповів вчасно; повторіть запит, щоб відновити ту саму спробу) |
+| `Payment.ProviderResultUnknown` | Failure → 400 | pay (з'єднання обірвалося, провайдер відповів помилкою сервера чи «не зараз», або відповідь без id платежу; повторіть запит, щоб відновити ту саму спробу) |
 | `Payment.NotFound` | NotFound → 404 | webhook |
 | `Payment.WebhookSignatureInvalid` | Unauthorized → 401 | webhook |
 | `Payment.WebhookPayloadInvalid` | Validation → 422 | webhook |
 | `Payment.ConcurrentUpdate` | Conflict → 409 | webhook |
+| `Payment.AmountOutOfRange` | Validation → 422 | pay (сума в EUR після конвертації не вміщується в `decimal(18,2)`) |
 | `ExchangeRate.UnsupportedCurrency` | Validation → 422 (ключ `currency`) | pay (для валюти немає курсу до облікової валюти) |
 | `ExchangeRate.ProviderUnavailable` | Failure → 400 | pay (курс не отримано: провайдер курсів недоступний, тайм-аут, неочікувана відповідь) |
 | `Email.SmtpNotConfigured`, `Email.DeliveryFailed` | — | лише внутрішньо, у `EmailOutbox.LastError` |
@@ -350,11 +353,12 @@ stateDiagram-v2
 8. `SaveChanges`, commit.
 
 **Паралельні запити.** Перший запит транзакції бере `UPDLOCK` на рядок кімнати (`SELECT … FROM Rooms WITH (UPDLOCK, ROWLOCK)`), і блокування тримається до commit. Запити на ту саму кімнату — з будь-якого екземпляра API, бо блокування живе в SQL Server — виконуються по черзі: наступний бачить бронювання попереднього і отримує `409 Booking.Overlaps`. Запити на інші кімнати не чекають. З 20 одночасних запитів на один слот проходить рівно один.
-Чекати на блокування запит може не довше `LOCK_TIMEOUT` = 5000 мс (`CreateBookingHandler.RoomLockTimeoutMilliseconds`); далі — `409 Booking.RoomBusy`, транзакція відкочується, нічого не зберігається. Звичайне очікування — мілісекунди, тож `RoomBusy` означає перевантажену БД або завислу транзакцію, і клієнт може повторити запит.
+Чекати на блокування запит може не довше `LOCK_TIMEOUT` = 5000 мс (`RoomLock.TimeoutMilliseconds`); далі — `409 Booking.RoomBusy`, транзакція відкочується, нічого не зберігається. Звичайне очікування — мілісекунди, тож `RoomBusy` означає перевантажену БД або завислу транзакцію, і клієнт може повторити запит.
+Це одне правило для всіх операцій, що займають період (`RoomLock.ExecuteUnderRoomLockAsync`): створення бронювання, повторна оплата (7.1) і success-webhook (8.3) перевіряють і займають період в одній транзакції під блокуванням рядка тієї самої кімнати. Під блокуванням не викликаються зовнішні сервіси (курс валют, провайдер оплати).
 
 Успіх `200` (не 201): `BookingDto` = `{ "id", "title", "startTime", "endTime", "cancelled", "roomId", "userId" }`. Стан оплати та термін холду в DTO **не віддаються**.
 
-**Конкурентність:** перевірка перетину і вставка не захищені транзакцією з блокуванням / унікальним обмеженням — два паралельні запити на той самий слот можуть обидва пройти.
+**Конкурентність:** див. «Паралельні запити» вище.
 
 ### 6.2 `GET /api/bookings/active?roomId={guid}&day={yyyy-MM-dd}` — активні бронювання кімнати за день
 
@@ -393,7 +397,7 @@ stateDiagram-v2
 
 Тіло: `{ "bookingId": Guid, "price": decimal, "currency": string }`
 
-**Валідація (422):** `price ≥ 0`; `currency` — рівно 3 великі латинські літери (`^[A-Z]{3}$`). Чи є для валюти курс, перевіряє провайдер курсів (крок 5c, `422 ExchangeRate.UnsupportedCurrency`).
+**Валідація (422)** — до конвертації і до виклику провайдера: `0.01 ≤ price`, не більше 2 знаків після коми (нулі в кінці не рахуються: `100.50` = `100.5`) і не більше 16 цифр до коми — рівно те, що зберігає `decimal(18,2)`, тож провайдер і бухгалтерія бачать одну й ту саму суму (`100.005` → `422`, а не `100.005` у провайдера і `100.01` у БД); `currency` — рівно 3 великі латинські літери (`^[A-Z]{3}$`). Чи є для валюти курс, перевіряє провайдер курсів (крок 5c, `422 ExchangeRate.UnsupportedCurrency`).
 
 > **Сума і валюта задаються клієнтом** — сервер не має ціни кімнати й ніяк не звіряє суму.
 
@@ -404,15 +408,17 @@ stateDiagram-v2
 | 1 | бронювання існує | інакше `404 Booking.NotFound` |
 | 2 | належить користувачу | інакше `403 Booking.AccessDenied` |
 | 3 | `¬Cancelled` ∧ `PaymentState ∈ {PendingPayment, PaymentFailed}` ∧ холд не прострочено | інакше `409 Booking.CannotBePaid` |
-| 4 | період бронювання не зайнятий **іншим** активним бронюванням (`OccupyingPeriodOf`, див. 2.2) — після `PaymentFailed` його міг забронювати інший користувач | інакше `409 Booking.SlotTaken`, спроба не створюється |
+| 3a | якщо `Pending`-спроби ще немає — конвертація в облікову валюту EUR (див. 7.3): для `EUR` курс не запитується; інакше курс береться у провайдера курсів. Робиться **до** блокування кімнати. Якщо курсу немає, нічого не зберігається і провайдер оплати не викликається | `422 ExchangeRate.UnsupportedCurrency` / `400 ExchangeRate.ProviderUnavailable`; сума в EUR більша за `9 999 999 999 999 999.99` (курс > 1) → `422 Payment.AmountOutOfRange` (поле `price`), нічого не зберігається і провайдер не викликається |
+| 3b | **кроки 4–6 — одна транзакція під блокуванням кімнати** (як у 6.1, «Паралельні запити»): бронювання перечитується і крок 3 перевіряється знову | блокування не отримано за 5 с → `409 Booking.RoomBusy`, нічого не зберігається |
+| 4 | період бронювання не зайнятий **іншим** активним бронюванням (`OccupyingPeriodOf`, див. 2.2) — після `PaymentFailed` його міг забронювати інший користувач. Під блокуванням створення бронювання на цей період і success-webhook іншого бронювання чекають, тож перевірка і заняття періоду (крок 6) не перетинаються з ними | інакше `409 Booking.SlotTaken`, спроба не створюється |
 | 5 | шукається `Pending`-спроба бронювання: | |
 | 5a | є, і в неї вже є `ProviderPaymentId` — платіж зареєстровано у провайдера | `409 Payment.InProgress` |
-| 5b | є, але без `ProviderPaymentId` — попередній виклик провайдера завершився тайм-аутом, розривом з'єднання чи падінням процесу, або паралельний запит ще чекає відповіді | **відновлення**: крок 7 для цієї спроби (з її `Amount`/`Currency` і зафіксованою `AmountTarget`, не з нового запиту; курс заново не запитується) |
-| 5c | немає → конвертація в облікову валюту EUR (див. 7.3): для `EUR` курс не запитується; інакше курс береться у провайдера курсів. Якщо курсу немає, нічого не зберігається і провайдер оплати не викликається | `422 ExchangeRate.UnsupportedCurrency` / `400 ExchangeRate.ProviderUnavailable`; інакше крок 6 |
-| 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}` з полями конвертації (`AmountTarget`, `ExchangeRate`, …), `booking.PaymentState = PendingPayment`, **SaveChanges** (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Якщо паралельний запит (подвійне натискання) зберіг свою спробу першим — unique violation (SQL 2627/2601) на `IX_PaymentAttempts_BookingId_Pending`: контекст очищається, бронювання й `Pending`-спроба перечитуються, і запит продовжує зі **збереженою** спробою (5a/5b). Якщо її вже немає (провайдер відхилив) — `409 Payment.InProgress` | |
-| 7 | виклик провайдера `CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency)`; `attempt.Id` — `Idempotency-Key`, тож повтор для тієї ж спроби повертає той самий платіж провайдера | |
-| 8a | тайм-аут провайдера → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` |
-| 8b | інша помилка провайдера → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
+| 5b | є, але без `ProviderPaymentId` — попередній виклик провайдера завершився тайм-аутом, розривом з'єднання чи падінням процесу, або паралельний запит її щойно створив | **відновлення**: крок 7 для цієї спроби (з її `Amount`/`Currency` і зафіксованою `AmountTarget`, не з нового запиту; курс заново не запитується) |
+| 5c | немає, але була до блокування (провайдер її тим часом відхилив, курс не отримано) | `409 Payment.InProgress` |
+| 6 | створюється `PaymentAttempt{Status=Pending, Amount, Currency}` з полями конвертації кроку 3a (`AmountTarget`, `ExchangeRate`, …), `booking.PaymentState = PendingPayment` (бронювання знову займає період), **SaveChanges**, commit (до виклику провайдера — щоб кожен платіж провайдера можна було відстежити). Паралельні запити одного бронювання чекають один одного на блокуванні кімнати, тож другий знаходить спробу першого (5a/5b). Unique index `IX_PaymentAttempts_BookingId_Pending` лишається другим захистом: його порушення (SQL 2627/2601) відкочує транзакцію → `409 Payment.InProgress` | |
+| 7 | після commit, **без** блокування кімнати: виклик провайдера `CreatePaymentAsync(attempt.Id, attempt.Amount, attempt.Currency)`; `attempt.Id` — `Idempotency-Key`, тож повтор для тієї ж спроби повертає той самий платіж провайдера | |
+| 8a | результат невідомий — тайм-аут, розрив з'єднання, 5xx, 408/409/429, відповідь без id платежу (провайдер міг платіж прийняти) → спроба лишається `Pending` без `ProviderPaymentId`, бронювання не змінюється, нічого не зберігається | `400 Payment.ProviderTimeout` / `400 Payment.ProviderResultUnknown` |
+| 8b | явна відмова провайдера (інший 4xx) → `attempt.Status = Failed`, `CompletedAt`, `FailureReason`; `booking.PaymentState = PaymentFailed`; SaveChanges | `400 Payment.ProviderUnavailable` |
 | 8c | успіх → `attempt.ProviderPaymentId = …`; SaveChanges | `202 Accepted` |
 | 9 | якщо SaveChanges кроку 8 ловить `DbUpdateConcurrencyException` (`RowVersion`: паралельний запит відновив ту саму спробу і зберіг першим) — спроба перечитується; той самий `ProviderPaymentId` → `202` з ним, інакше — помилка провайдера або `409 Payment.InProgress` | |
 
@@ -424,7 +430,7 @@ stateDiagram-v2
 |---|---|---|
 | Два запити одночасно (подвійне натискання) | `202` з тією самою спробою, або `202` + `409 Payment.InProgress`, якщо другий прийшов, коли платіж уже зареєстровано | 1 |
 | Повтор після `202` | `409 Payment.InProgress` | 1 |
-| Повтор після `400 Payment.ProviderTimeout` або обірваного з'єднання | `202` з **тією самою** спробою і тим самим `Idempotency-Key` | 1 |
+| Повтор після `400 Payment.ProviderTimeout`, `400 Payment.ProviderResultUnknown` або обірваного з'єднання клієнта | `202` з **тією самою** спробою і тим самим `Idempotency-Key` | 1 |
 | Повтор після `400 Payment.ProviderUnavailable` або webhook `payment.failed` | нова спроба (`202`), якщо холд діє і період ніхто не зайняв | 2 |
 
 Збереження після виклику провайдера робиться з `CancellationToken.None`, щоб не втратити результат при розриві з'єднання. Сам виклик провайдера використовує токен запиту: якщо клієнт обірвав з'єднання, `OperationCanceledException` пробрасується, спроба лишається `Pending` без `ProviderPaymentId` і відновлюється наступним запитом (5b).
@@ -434,7 +440,9 @@ stateDiagram-v2
 - Провайдер обирається `Payment:Provider` (зараз лише `Simulator`; невідоме значення → виняток на старті).
 - `POST {SimulatorBaseUrl}/payments`, тіло `{ "reference": attemptId, "amount", "currency" }`, заголовок `Idempotency-Key: attemptId`.
 - HTTP-клієнт проходить стандартний resilience-обробник Aspire ServiceDefaults (`AddStandardResilienceHandler`: повтори, тайм-аут спроби і загальний тайм-аут). Повтори відправляють той самий `Idempotency-Key`.
-- Не-2xx, відсутній `paymentId` у відповіді або `HttpRequestException` → `Payment.ProviderUnavailable`.
+- Симулятор (`PaymentStore.Create`) закріплює ключ за платежем атомарно (`ConcurrentDictionary.GetOrAdd`): одночасні запити з тим самим `Idempotency-Key` — наприклад, подвійне натискання, що пройшло через два екземпляри API і після блокування кімнати відновлює ту саму спробу, — отримують один `PaymentId`. Запит без ключа щоразу створює новий платіж.
+- Явна відмова — 4xx, крім 408/409/429 → `Payment.ProviderUnavailable`, спроба `Failed`.
+- Результат невідомий — `HttpRequestException` (розрив з'єднання до або після того, як провайдер зареєстрував платіж; повтор з тим самим ключем безпечний в обох випадках), 5xx, 408/409/429, 2xx без `paymentId` або з тілом, яке не читається (`JsonException`) → `Payment.ProviderResultUnknown`, спроба лишається `Pending` і відновлюється наступним pay з тим самим ключем.
 - Тайм-аут — `TimeoutRejectedException` (resilience-обробник) або `OperationCanceledException`/`TaskCanceledException` (`HttpClient.Timeout`), коли токен запиту **не** скасовано → `Payment.ProviderTimeout`. Скасування токена запиту (клієнт обірвав з'єднання) не перехоплюється.
 - Помилка десеріалізації (`JsonException`) не перехоплюється → 500.
 
@@ -460,7 +468,7 @@ stateDiagram-v2
 - **Відбір:** `PaymentAttempt.Status = Succeeded` і `date 00:00 ≤ CompletedAt < date+1 00:00` (UTC, напіввідкритий інтервал: платіж рівно о 00:00:00 належить новій добі). Дата зустрічі (`Booking.StartTime`) не враховується. `CompletedAt` встановлює перший застосований `payment.succeeded` (8.3); повтор події, друга успішна подія і пізня невдача його не змінюють, тож один платіж дає рівно один рядок. `Failed` і `Pending` у звіт не потрапляють. Платежі, що потребують повернення (пізня оплата, оплата за зайнятий період), потрапляють: гроші отримано; пізню оплату позначає колонка `late_payment`.
 - **Порядок:** `CompletedAt`, потім `payment_id` як текст (`Id.ToString()`; SQL Server порівнює `uniqueidentifier` з останніх байтів, а не за текстом), тож повторний експорт незмінених даних дає побайтово той самий файл.
 - **Формат** задає сервіс `IPaymentExportWriter` (singleton): хендлер повертає рядки в потрібному порядку, а сервіс перетворює їх на файл і задає `ContentType` та розширення імені файлу. Зараз зареєстровано одну реалізацію, `CsvPaymentExportWriter`; інший формат — це нова реалізація інтерфейсу.
-- **CSV:** RFC 4180, UTF-8 без BOM, роздільник `,`, кінець рядка CRLF, десяткова крапка, без залежності від локалі. Заголовок є завжди; доба без оплат дає файл лише із заголовком. Колонки: `payment_id` (`PaymentAttempt.Id`), `provider_payment_id`, `booking_id`, `confirmed_at_utc` (`CompletedAt`, `yyyy-MM-ddTHH:mm:ss.fffffffZ`), `amount` (2 знаки), `currency`, `exchange_rate` (12 знаків), `amount_eur` (`AmountTarget`, 2 знаки), `late_payment` (`true`/`false`: `Booking.PendingPaymentExpireAt <= CompletedAt` — те саме правило, за яким webhook визнає оплату запізнілою й пише в підтримку; кінець холду задається один раз при створенні бронювання, тож перерахунок зі збережених полів дає ту саму відповідь; оплата за зайнятий період тут не позначається). Поле з `,`, `"` або переносом рядка береться в лапки.
+- **CSV:** RFC 4180, UTF-8 без BOM, роздільник `,`, кінець рядка CRLF, десяткова крапка, без залежності від локалі. Заголовок є завжди; доба без оплат дає файл лише із заголовком. Колонки: `payment_id` (`PaymentAttempt.Id`), `provider_payment_id`, `booking_id`, `confirmed_at_utc` (`CompletedAt`, `yyyy-MM-ddTHH:mm:ss.fffffffZ`), `amount` (2 знаки), `currency`, `exchange_rate` (12 знаків), `amount_eur` (`AmountTarget`, 2 знаки; для старої спроби з невідомим курсом обидва поля — `unknown`, не число), `late_payment` (`true`/`false`: `Booking.PendingPaymentExpireAt <= CompletedAt` — те саме правило, за яким webhook визнає оплату запізнілою й пише в підтримку; кінець холду задається один раз при створенні бронювання, тож перерахунок зі збережених полів дає ту саму відповідь; оплата за зайнятий період тут не позначається). Поле з `,`, `"` або переносом рядка береться в лапки.
 - **Відповідь:** `200`, `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename=payments-{date}.csv`. Без `date` або з некоректною датою → `400` (прив'язка параметра); без токена → `401`; без ролі `Accountant` → `403`.
 - Індекс `IX_PaymentAttempts_CompletedAt_Succeeded` (`CompletedAt`, фільтр `[Status] = 1`).
 - Контрольний набір даних: `docs/accounting/payment-export-control-dataset.sql` і очікуваний файл `docs/accounting/payments-2020-01-15.expected.csv`.
@@ -524,6 +532,8 @@ flowchart TD
     I --> R
 ```
 
+**Блокування кімнати.** Після швидкої перевірки дубліката (без блокування) і пошуку кімнати бронювання за `paymentId` вся обробка — повторна перевірка дубліката, читання спроби й бронювання, рішення і запис події — виконується в одній транзакції під блокуванням рядка кімнати (як у 6.1, «Паралельні запити»). Так success перевіряє період і підтверджує бронювання, поки ні створення бронювання, ні повторна оплата, ні інший webhook на цю кімнату не можуть цей період зайняти. Failure проходить тим самим шляхом: блокування тримається мілісекунди. Блокування не отримано за 5 с → `409 Booking.RoomBusy`, нічого не зберігається, провайдер повторює доставку.
+
 Результат `200`: `{ "eventId", "outcome": 0|1|2 }` (`Applied`, `Ignored`, `Duplicate`).
 
 ### 8.4 Гарантії та граничні випадки
@@ -531,8 +541,9 @@ flowchart TD
 | Ситуація | Поведінка |
 |---|---|
 | Повтор того ж `eventId` | `Duplicate`, нічого не змінюється |
-| Паралельна доставка того ж `eventId` | одна виграє; програвша ловить unique violation (SQL 2627/2601) → `Duplicate`, нічого з неї не зберігається |
-| Паралельні **різні** події однієї спроби | `RowVersion` спроби → `DbUpdateConcurrencyException` → `409 Payment.ConcurrentUpdate`; провайдер має повторити |
+| Паралельна доставка того ж `eventId` | доставки чекають одна одну на блокуванні кімнати; друга бачить записану подію → `Duplicate`. Unique violation PK (SQL 2627/2601) лишається другим захистом: транзакція відкочується → `409 Payment.ConcurrentUpdate`, наступна доставка отримує `Duplicate` |
+| Паралельні **різні** події однієї спроби | виконуються по черзі під блокуванням кімнати. Якщо спробу змінив запит поза блокуванням (відновлення оплати зберегло `ProviderPaymentId`) — `RowVersion` → `DbUpdateConcurrencyException` → `409 Payment.ConcurrentUpdate`; провайдер має повторити |
+| Success і в ту саму мить створення бронювання / повторна оплата іншого бронювання на той самий період | виконуються по черзі під блокуванням кімнати: хто перший, той займає період; інший отримує `409 Booking.Overlaps` / `409 Booking.SlotTaken`, або success не підтверджує бронювання і пише лист підтримці (рядок нижче) |
 | Невідомий `paymentId` (у т.ч. webhook прийшов раніше, ніж збережено `ProviderPaymentId`, або спроба чекає відновлення після тайм-ауту провайдера) | `404`, подія **не** записується → провайдер може повторити; після відновлення спроби (7.1, 5b) платіж знаходиться |
 | Повторний success тієї ж спроби (інший eventId) | `Ignored` — другого підтвердження/листа немає |
 | Failure після success | `Ignored` |
@@ -566,13 +577,16 @@ flowchart TD
 
 ### 9.2 Воркер (`EmailOutboxWorker`, `BackgroundService`)
 
-- Тік кожні **2 с**; за тік обробляє **рівно один** лист: найстаріший за `CreatedAt` серед `SentAt IS NULL ∧ NextAttemptAt ≤ now`.
+- Тік кожні **2 с**; за тік обробляє **рівно один** лист: найстаріший за `CreatedAt` серед `SentAt IS NULL ∧ NextAttemptAt ≤ now ∧ (ClaimedUntil IS NULL ∨ ClaimedUntil ≤ now)`.
+- **Закріплення (claim).** Воркер бере лист одним оператором: `UPDATE` найстарішого придатного рядка `WITH (UPDLOCK, READPAST, ROWLOCK)` ставить новий `ClaimId` і `ClaimedUntil = now + 5 хв` і повертає рядок (`OUTPUT inserted.*`). Воркери всіх інстансів API працюють з однією таблицею: рядок, який зараз закріплює інший, пропускається (`READPAST`), а закріплений до `ClaimedUntil` не береться ніким. Надсилання обмежене **60 с** (`SmtpClient.SendMailAsync` власного тайм-ауту не має); перевищення — невдача з повтором.
+- **Повернення в чергу.** Воркер, що зупинився під час надсилання, нічого не знімає: після `ClaimedUntil` лист знову придатний для будь-якого воркера.
+- Результат записує **лише власник закріплення**: `UPDATE … WHERE Id = @id AND ClaimId = @claimId`, і запис знімає закріплення. Якщо закріплення вже перехопив інший воркер (процес завис довше за 5 хв), нічого не змінюється і пишеться warning.
 - Якщо SMTP не налаштований (`Host` або `From` порожні) — воркер нічого не робить, листи накопичуються.
 - Успіх → `SentAt = now`, `LastError = null`.
 - Невдача → `Attempts++`, `LastError` (обрізано до 4000), `NextAttemptAt = now + min(300, 2^min(Attempts, 8))` с — експоненційний backoff 2, 4, 8, …, 256, далі 300 с.
 - **Ліміту спроб немає** — лист повторюється вічно.
-- Будь-який виняток ітерації ловиться й логується (щоб не впасти весь хост); `DbUpdateConcurrencyException` → warning.
-- Семантика доставки — **at-least-once**: якщо лист відправлено, а `SaveChanges` впав, лист буде відправлено повторно. Між кількома інстансами API блокування/claim немає — можливі дублікати.
+- Будь-який виняток ітерації ловиться й логується (щоб не впасти весь хост).
+- Семантика доставки — **at-least-once**: два воркери не надсилають один лист одночасно, але якщо лист відправлено, а запис `SentAt` не відбувся (процес упав, БД недоступна), після `ClaimedUntil` його буде відправлено повторно. SMTP не дає способу цього уникнути.
 
 ### 9.3 SMTP
 
@@ -601,7 +615,7 @@ flowchart TD
 
 1. Реєстрація сервісів фіч.
 2. `Database.Migrate()` — автоматичне застосування міграцій.
-3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, створює цей обліковий запис (якщо його немає) і дає йому роль `Accountant` (якщо її немає). Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
+3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, якщо запису з цим email немає, створює його разом із роллю `Accountant` в одній транзакції. Наявний запис не змінюється ніколи: з роллю — це бухгалтер із попереднього старту; без ролі — email належить звичайному користувачу, його права лишаються як є, у лог пишеться помилка про конфлікт (email і id користувача), старт триває. Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
 4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
 5. Aspire default endpoints (health тощо) + ендпоінти фіч.
 
@@ -655,7 +669,7 @@ flowchart TD
 
 **Email**
 21. ✅ Лист потрапляє в outbox у тій же транзакції, що й бізнес-зміна (transactional outbox).
-22. ⚠️ Кожен лист доставляється хоча б раз (поки SMTP налаштовано); дублікати можливі.
+22. ⚠️ Кожен лист доставляється хоча б раз (поки SMTP налаштовано). Кілька інстансів API не надсилають той самий лист одночасно (закріплення, 9.2); дубль можливий лише тоді, коли воркер надіслав лист і впав до запису `SentAt`.
 23. ✅ Тема листа — один рядок (переноси в `title` замінюються пробілами), тому назва бронювання не блокує доставку.
 
 **Auth**
@@ -674,8 +688,8 @@ flowchart TD
 
 ### Коректність
 
-1. **Сума оплати задається клієнтом** (`price ≥ 0`, у т.ч. `0`). Немає ціни кімнати й звірки суми.
-2. **Гонки на перетин без блокування в БД.** Перевірка перетину і вставка при створенні бронювання не захищені блокуванням чи обмеженням — два паралельні запити на той самий слот можуть обидва пройти. Та сама вузька гонка лишається між success-webhook-ом повторної оплати і створенням іншого бронювання на той самий період в ту саму мить.
+1. **Сума оплати задається клієнтом** (від `0.01`, 2 знаки після коми). Немає ціни кімнати й звірки суми.
+2. ✅ **Гонки на перетин — виправлено (RB-09).** Створення бронювання, повторна оплата і success-webhook перевіряють і займають період в одній транзакції під блокуванням рядка кімнати (6.1, «Паралельні запити»), з будь-якого екземпляра API.
 3. **Спроба, яку не відновили.** Після тайм-ауту провайдера чи обриву з'єднання спроба лишається `Pending` без `ProviderPaymentId`, доки користувач не повторить оплату. Якщо провайдер платіж таки прийняв, а повтору немає, його webhook отримує `404` і зрештою перестане повторюватися — гроші списано, а в системі цього не видно. Фонового відновлення чи звірки з провайдером немає.
 4. **Success для скасованого бронювання без листа підтримці.** Якщо бронювання скасоване, поки холд ще діяв, або вже оплачене іншою спробою — гроші списано, але сигнал лише в лог. (Для прострочених холдів і зайнятих періодів лист підтримці створюється.)
 5. **Скасування оплаченого бронювання** не ініціює повернення і нікого не сповіщає.
@@ -694,7 +708,7 @@ flowchart TD
 ### Узгодженість / дрібниці
 
 14. Константа холду 15 хв захардкоджена.
-15. `Payment.ProviderUnavailable` і `Payment.ProviderTimeout` мапляться на 400, хоча це помилки залежності (502/503/504 точніше).
+15. `Payment.ProviderUnavailable`, `Payment.ProviderTimeout` і `Payment.ProviderResultUnknown` мапляться на 400, хоча це помилки залежності (502/503/504 точніше).
 16. Створення бронювання повертає 200 замість 201.
 17. Enum-и в JSON — числа (`status: 0`, `outcome: 1`) — неочевидно для клієнтів.
 18. Немає ендпоінтів «мої бронювання» і «статус оплати/бронювання» — після `202` клієнт не може дізнатися результат, крім як через `GET /active` (де `PaymentFailed` просто зникне).
