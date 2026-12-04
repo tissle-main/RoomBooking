@@ -240,6 +240,17 @@ dotnet user-secrets set "Parameters:accountant-password" "replace-with-letters-a
 
 The password must meet the login rules: at least 8 characters, letters and digits only, with a lower-case letter, an upper-case letter, and a digit. A password that breaks them stops the Web API at startup with an error that names the rule.
 
+**The role goes only to the account created for the accountant.** The Web API gives the `Accountant` role together with creating the account, in one transaction, and never to an account that already exists. If a regular user registered with the configured address first, that user keeps their rights, no accountant account is created, and every startup logs an error that names the address and the user's id. Configure another `Accountant:Email`, or, if the account really is the accountant's, give it the role as shown below.
+
+Before this rule an existing account with the configured address got the role at startup. To review who holds the role now, run in DbGate:
+
+```sql
+SELECT u.Id, u.Email
+FROM AspNetUsers u
+JOIN AspNetUserRoles ur ON ur.UserId = u.Id
+JOIN AspNetRoles r ON r.Id = ur.RoleId AND r.NormalizedName = 'ACCOUNTANT';
+```
+
 **Other accountants.** The `Accountant` role is created by a migration (`RoleEntityConfiguration`, fixed id `70c9a82a-7e54-4222-a7ac-38de6fca92b4`), so every database has it. There is no API for giving roles yet; an administrator gives it in the database, for example in DbGate:
 
 ```sql

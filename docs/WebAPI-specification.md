@@ -607,7 +607,7 @@ flowchart TD
 
 1. Реєстрація сервісів фіч.
 2. `Database.Migrate()` — автоматичне застосування міграцій.
-3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, створює цей обліковий запис (якщо його немає) і дає йому роль `Accountant` (якщо її немає). Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
+3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, якщо запису з цим email немає, створює його разом із роллю `Accountant` в одній транзакції. Наявний запис не змінюється ніколи: з роллю — це бухгалтер із попереднього старту; без ролі — email належить звичайному користувачу, його права лишаються як є, у лог пишеться помилка про конфлікт (email і id користувача), старт триває. Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
 4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
 5. Aspire default endpoints (health тощо) + ендпоінти фіч.
 
