@@ -6,6 +6,7 @@ public static class BookingErrors
 {
     public const string BookingNotFoundErrorCode = "Booking.NotFound";
     public const string BookingOverlapsErrorCode = "Booking.Overlaps";
+    public const string BookingRoomBusyErrorCode = "Booking.RoomBusy";
     public const string BookingAccessDeniedErrorCode = "Booking.AccessDenied";
     public const string BookingCannotBePaidErrorCode = "Booking.CannotBePaid";
     public const string BookingSlotTakenErrorCode = "Booking.SlotTaken";
@@ -21,6 +22,10 @@ public static class BookingErrors
     public static Error BookingOverlaps()
     {
         return Error.Conflict(BookingOverlapsErrorCode, "The room is already booked during the requested time period.");
+    }
+    public static Error BookingRoomBusy(Guid roomId)
+    {
+        return Error.Conflict(BookingRoomBusyErrorCode, $"Room '{roomId}' is busy with other booking requests. Try again later.");
     }
     public static Error BookingAccessDenied(Guid bookingId)
     {

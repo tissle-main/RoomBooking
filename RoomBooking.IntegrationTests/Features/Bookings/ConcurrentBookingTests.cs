@@ -1,7 +1,10 @@
 using System.Net;
+using System.Diagnostics;
 using System.Net.Http.Headers;
+using RoomBooking.Data;
 using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using RoomBooking.Data.Entities.Users;
 using RoomBooking.Data.Entities.Bookings;
 using RoomBooking.IntegrationTests.Seeders;
@@ -208,6 +211,79 @@ public sealed class ConcurrentBookingTests(AppFixture thisApp)
         BookingEntity[] active = await ReadActiveBookingsAsync(cancellationToken);
         await Assert.That(active.Length).IsEqualTo(2);
         await ShouldNotOverlapAsync(active);
+    }
+
+    /// <summary>
+    /// Holds the same update lock on the room's row that <c>CreateBooking</c> takes, in a transaction of the test process, as a
+    /// stuck or very slow request would. Dispose the returned transaction to release it.
+    /// </summary>
+    private async ValueTask<(AppDbContext Db, IDbContextTransaction Transaction)> LockRoomAsync(Guid roomId, CancellationToken cancellationToken)
+    {
+        AppDbContext db = thisApp.CreateDbContext();
+        IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlAsync($"SELECT [Id] FROM [Rooms] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {roomId}", cancellationToken);
+        return (db, transaction);
+    }
+
+    [Test]
+    public async ValueTask CreateBooking_ShouldReturnRoomBusy_WhenRoomIsLockedLongerThanTimeout(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: true, cancellationToken)).Id;
+        CreateBookingCommand command = TestCommands.CreateBooking(roomId, At1000, At1100);
+        (AppDbContext db, IDbContextTransaction transaction) = await LockRoomAsync(roomId, cancellationToken);
+        HttpStatusCode status;
+        string body;
+        TimeSpan waited;
+        try
+        {
+            //Act
+            Stopwatch stopwatch = Stopwatch.StartNew();
+            using HttpResponseMessage message = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
+            waited = stopwatch.Elapsed;
+            status = message.StatusCode;
+            body = await message.Content.ReadAsStringAsync(cancellationToken);
+        }
+        finally
+        {
+            await transaction.DisposeAsync();
+            await db.DisposeAsync();
+        }
+
+        //Assert
+        await Assert.That(status).IsEqualTo(HttpStatusCode.Conflict).Because(body);
+        await Assert.That(body).Contains(BookingErrors.BookingRoomBusyErrorCode);
+        await Assert.That(waited).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(CreateBookingHandler.RoomLockTimeoutMilliseconds) - TimeSpan.FromMilliseconds(500));
+        int bookings = await thisApp.ExecuteDbContextAsync(async context => await context.Bookings.CountAsync(cancellationToken));
+        await Assert.That(bookings).IsEqualTo(0);
+
+        //Once the lock is released, the same request goes through.
+        using HttpResponseMessage retry = await thisApp.HttpClient.SendCreateBookingAsync(command, cancellationToken);
+        await retry.ShouldHaveStatusAsync(HttpStatusCode.OK);
+    }
+
+    [Test]
+    public async ValueTask CreateBooking_ShouldWaitForLock_WhenRoomIsLockedShorterThanTimeout(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddUserAndLoginAsync(cancellationToken);
+        Guid roomId = (await thisApp.AddRoomAsync(isFree: true, cancellationToken)).Id;
+        (AppDbContext db, IDbContextTransaction transaction) = await LockRoomAsync(roomId, cancellationToken);
+
+        //Act
+        Task<HttpResponseMessage> request = thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(roomId, At1000, At1100), cancellationToken).AsTask();
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        bool finishedWhileLocked = request.IsCompleted;
+        await transaction.DisposeAsync();
+        await db.DisposeAsync();
+        using HttpResponseMessage message = await request;
+
+        //Assert
+        await Assert.That(finishedWhileLocked).IsFalse();
+        await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
     }
 
     /// <summary>Half of the requests ask for one room, half for another, at the same time: each room gets one booking.</summary>

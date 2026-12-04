@@ -263,7 +263,7 @@ The refresh token is stored in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
 
 ## Concurrent bookings
 
-A room holds at most one active booking for any moment, also when many requests for it arrive at once and when they are spread over several Web API instances. `CreateBooking` checks the period and saves the booking in one transaction that first takes an update lock on the room's row (`UPDLOCK`). The lock lives in SQL Server, so requests for the same room wait for each other whichever instance takes them; requests for other rooms are not blocked. Periods that only touch (10:00–11:00 and 11:00–12:00) do not overlap.
+A room holds at most one active booking for any moment, also when many requests for it arrive at once and when they are spread over several Web API instances. `CreateBooking` checks the period and saves the booking in one transaction that first takes an update lock on the room's row (`UPDLOCK`). The lock lives in SQL Server, so requests for the same room wait for each other whichever instance takes them; requests for other rooms are not blocked. Periods that only touch (10:00–11:00 and 11:00–12:00) do not overlap. A request waits for the room's lock at most 5 seconds (`LOCK_TIMEOUT`); after that it gets `409 Booking.RoomBusy` and may be retried. Normally the wait is a few milliseconds, so this happens only when the database is overloaded or a transaction is stuck.
 
 `ConcurrentBookingTests` send 20 requests from 20 users at the same moment, either all to one instance or alternating between two instances on the same database (the AppHost starts the second one when `WebApi:SecondInstance` is `true`, which `appsettings.Testing.json` sets):
 

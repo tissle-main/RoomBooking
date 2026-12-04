@@ -238,6 +238,7 @@ stateDiagram-v2
 | `Booking.NotFound` | NotFound → 404 | cancel, pay, calendar |
 | `Booking.AccessDenied` | Forbidden → 403 | cancel, pay, calendar |
 | `Booking.Overlaps` | Conflict → 409 | create booking |
+| `Booking.RoomBusy` | Conflict → 409 | create booking (кімнату довше за 5 с тримають інші запити; можна повторити) |
 | `Booking.CannotBePaid` | Conflict → 409 | pay |
 | `Booking.SlotTaken` | Conflict → 409 | pay (період зайняв інший після невдалої оплати) |
 | `Booking.CannotBeCancelled` | Conflict → 409 | cancel |
@@ -337,7 +338,7 @@ stateDiagram-v2
 
 Не перевіряється: що початок у майбутньому, максимальна/мінімальна тривалість, кратність слотам, робочі години.
 
-**Логіка:**
+**Логіка** (кроки 1–8 — одна транзакція, див. «Паралельні запити» нижче):
 1. Кімнату не знайдено → `404 Room.NotFound`.
 2. `UserId` = поточний користувач.
 3. `PaymentState = room.IsFree ? NotRequired : PendingPayment`.
@@ -346,7 +347,10 @@ stateDiagram-v2
 6. Перевірка перетину з **активними** бронюваннями тієї ж кімнати (див. 2.2) → `409 Booking.Overlaps`.
    Скасовані, прострочені холди та `PaymentFailed` слот **не займають**.
 7. Для безкоштовної кімнати в тій самій транзакції додається лист «Бронювання підтверджено» в outbox. Якщо в користувача немає email — `InvalidOperationException` → 500.
-8. `SaveChanges`.
+8. `SaveChanges`, commit.
+
+**Паралельні запити.** Перший запит транзакції бере `UPDLOCK` на рядок кімнати (`SELECT … FROM Rooms WITH (UPDLOCK, ROWLOCK)`), і блокування тримається до commit. Запити на ту саму кімнату — з будь-якого екземпляра API, бо блокування живе в SQL Server — виконуються по черзі: наступний бачить бронювання попереднього і отримує `409 Booking.Overlaps`. Запити на інші кімнати не чекають. З 20 одночасних запитів на один слот проходить рівно один.
+Чекати на блокування запит може не довше `LOCK_TIMEOUT` = 5000 мс (`CreateBookingHandler.RoomLockTimeoutMilliseconds`); далі — `409 Booking.RoomBusy`, транзакція відкочується, нічого не зберігається. Звичайне очікування — мілісекунди, тож `RoomBusy` означає перевантажену БД або завислу транзакцію, і клієнт може повторити запит.
 
 Успіх `200` (не 201): `BookingDto` = `{ "id", "title", "startTime", "endTime", "cancelled", "roomId", "userId" }`. Стан оплати та термін холду в DTO **не віддаються**.
 
