@@ -14,7 +14,7 @@ concurrency:
 
 permissions:
   contents: read
-  checks: write        # dorny/test-reporter publishes the test report as a check run
+  checks: write        # dorny/test-reporter (it writes the report to the run's Summary page)
   pull-requests: read
 
 env:

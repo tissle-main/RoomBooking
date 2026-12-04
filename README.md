@@ -332,6 +332,6 @@ failed Handler_ShouldCreateRefreshToken (832ms)
 
 Where to look when a run is red:
 
-- **The check run** `Unit tests report` / `Integration tests report` (in the PR's *Checks* tab, published by `dorny/test-reporter` from the `.trx` files) lists every failed test with its name, the assertion message (expected and actual value, and for HTTP checks the response body) and the stack trace.
+- **The run's Summary page** (open the workflow run from the PR's *Checks* tab, then *Summary*): `dorny/test-reporter` turns the `.trx` files into the `Unit tests report` / `Integration tests report` tables, which list every failed test with its name, the assertion message (expected and actual value, and for HTTP checks the response body) and the stack trace.
 - **The job log** shows the same failures in the test step; with `ForwardResourceLogs` the integration log also contains the output of the Web API, the payment simulator and the containers.
 - **Artifacts** of the run: `unit-test-results` and `integration-test-results` hold the `.trx` file and the HTML report. When the integration job fails, `integration-test-results/containers` also holds `docker ps -a` and the log of each container (SQL Server, Mailpit).
