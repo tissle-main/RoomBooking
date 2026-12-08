@@ -41,13 +41,13 @@ public sealed class RoomSearchTests(AppFixture thisApp)
 
     private async ValueTask<RoomDto[]> SearchAsync(
         CancellationToken cancellationToken,
-        string? q = null,
+        string? name = null,
         int? minCapacity = null,
         bool? isFree = null,
         params RoomEquipmentCode[] equipment
     )
     {
-        (HttpResponseMessage message, RoomDto[]? rooms) = await thisApp.HttpClient.SendSearchRoomsAndReadAsync(cancellationToken, q, minCapacity, isFree, equipment);
+        (HttpResponseMessage message, RoomDto[]? rooms) = await thisApp.HttpClient.SendSearchRoomsAndReadAsync(cancellationToken, name, minCapacity, isFree, equipment);
         using(message)
         {
             await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
@@ -83,7 +83,7 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         await RebuildAsync(cancellationToken);
 
         //Act
-        RoomDto[] rooms = await SearchAsync(cancellationToken, q: "Орбта");
+        RoomDto[] rooms = await SearchAsync(cancellationToken, name: "Орбта");
 
         //Assert
         await Assert.That(rooms.Select(room => room.Name)).IsEquivalentTo([orbita.Name]);
@@ -102,7 +102,7 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         RoomDto[] afterFirst = await SearchAsync(cancellationToken);
         int second = await RebuildAsync(cancellationToken);
         RoomDto[] afterSecond = await SearchAsync(cancellationToken);
-        RoomDto[] orbita = await SearchAsync(cancellationToken, q: "Орбта");
+        RoomDto[] orbita = await SearchAsync(cancellationToken, name: "Орбта");
 
         //Assert
         await Assert.That(first).IsEqualTo(3);
@@ -132,7 +132,7 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         RoomDto[] beforeRebuild = await SearchAsync(cancellationToken, minCapacity: 8, equipment: [RoomEquipmentCode.Camera, RoomEquipmentCode.Screen]);
         int count = await RebuildAsync(cancellationToken);
         RoomDto[] afterRebuild = await SearchAsync(cancellationToken, minCapacity: 8, equipment: [RoomEquipmentCode.Camera, RoomEquipmentCode.Screen]);
-        RoomDto[] deleted = await SearchAsync(cancellationToken, q: "Орбіта");
+        RoomDto[] deleted = await SearchAsync(cancellationToken, name: "Орбіта");
 
         //Assert: the index is a copy made at rebuild time.
         await Assert.That(beforeRebuild.Select(room => room.Id)).IsEquivalentTo([orbita.Id]);
@@ -299,7 +299,7 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         try
         {
             //Act
-            using HttpResponseMessage search = await thisApp.HttpClient.SendSearchRoomsAsync(cancellationToken, q: "Орбіта");
+            using HttpResponseMessage search = await thisApp.HttpClient.SendSearchRoomsAsync(cancellationToken, name: "Орбіта");
             using HttpResponseMessage rebuild = await thisApp.HttpClient.SendRebuildRoomSearchIndexAsync(cancellationToken);
             using HttpResponseMessage create = await thisApp.HttpClient.SendCreateBookingAsync(TestCommands.CreateBooking(room.Id), cancellationToken);
             GetActiveBookingsQuery schedule = new(room.Id, DateOnly.FromDateTime(TestBookings.DefaultStart.UtcDateTime));
@@ -321,7 +321,7 @@ public sealed class RoomSearchTests(AppFixture thisApp)
 
         //Search works again once Meilisearch answers and the index is rebuilt (a restarted test container may have lost its data).
         await WaitForRebuildAsync(cancellationToken);
-        RoomDto[] rooms = await SearchAsync(cancellationToken, q: "Орбта");
+        RoomDto[] rooms = await SearchAsync(cancellationToken, name: "Орбта");
         await Assert.That(rooms.Select(found => found.Id)).IsEquivalentTo([room.Id]);
     }
 

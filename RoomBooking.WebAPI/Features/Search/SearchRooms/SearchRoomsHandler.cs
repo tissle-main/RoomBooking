@@ -31,7 +31,7 @@ public sealed class SearchRoomsHandler(
             using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(thisOptions.Value.RequestTimeout);
             ISearchable<RoomSearchDocument> result = await thisClient.Index(RoomSearchIndex.Name)
-                .SearchAsync<RoomSearchDocument>(query.Q?.Trim() ?? "", search, timeout.Token);
+                .SearchAsync<RoomSearchDocument>(query.Name?.Trim() ?? "", search, timeout.Token);
             return result.Hits.Select(document => document.ToDto()).ToArray();
         }
         catch(Exception exception) when (RoomSearchIndex.IsUnavailable(exception, cancellationToken))

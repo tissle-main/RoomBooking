@@ -12,18 +12,18 @@ public static class SearchHttpClientExtensions
     public static async ValueTask<HttpResponseMessage> SendSearchRoomsAsync(
         this HttpClient httpClient,
         CancellationToken cancellationToken,
-        string? q = null,
+        string? name = null,
         int? minCapacity = null,
         bool? isFree = null,
         params RoomEquipmentCode[] equipment
     )
     {
-        return await httpClient.SendSearchRoomsAsync(q, minCapacity, equipment.Select(code => code.ToString()).ToArray(), cancellationToken, isFree);
+        return await httpClient.SendSearchRoomsAsync(name, minCapacity, equipment.Select(code => code.ToString()).ToArray(), cancellationToken, isFree);
     }
     /// <summary>Sends the equipment codes as written, so tests can send unknown ones.</summary>
     public static async ValueTask<HttpResponseMessage> SendSearchRoomsAsync(
         this HttpClient httpClient,
-        string? q,
+        string? name,
         int? minCapacity,
         string[] equipment,
         CancellationToken cancellationToken,
@@ -31,9 +31,9 @@ public static class SearchHttpClientExtensions
     )
     {
         List<string> parameters = [];
-        if(q is not null)
+        if(name is not null)
         {
-            parameters.Add($"q={Uri.EscapeDataString(q)}");
+            parameters.Add($"name={Uri.EscapeDataString(name)}");
         }
         if(minCapacity is int capacity)
         {
@@ -50,13 +50,13 @@ public static class SearchHttpClientExtensions
     public static async ValueTask<(HttpResponseMessage Message, RoomDto[]? Rooms)> SendSearchRoomsAndReadAsync(
         this HttpClient httpClient,
         CancellationToken cancellationToken,
-        string? q = null,
+        string? name = null,
         int? minCapacity = null,
         bool? isFree = null,
         params RoomEquipmentCode[] equipment
     )
     {
-        HttpResponseMessage message = await httpClient.SendSearchRoomsAsync(cancellationToken, q, minCapacity, isFree, equipment);
+        HttpResponseMessage message = await httpClient.SendSearchRoomsAsync(cancellationToken, name, minCapacity, isFree, equipment);
         return (message, await message.ReadIfSuccessAsync<RoomDto[]>(cancellationToken));
     }
 

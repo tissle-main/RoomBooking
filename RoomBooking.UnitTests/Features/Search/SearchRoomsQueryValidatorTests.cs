@@ -12,10 +12,10 @@ public sealed class SearchRoomsQueryValidatorTests
     [Arguments(null, null)]
     [Arguments("Орбта", 1)]
     [Arguments("", 8)]
-    public async ValueTask Validator_ShouldPass_WhenQueryIsValid(string? q, int? minCapacity, CancellationToken cancellationToken)
+    public async ValueTask Validator_ShouldPass_WhenQueryIsValid(string? name, int? minCapacity, CancellationToken cancellationToken)
     {
         //Arrange
-        SearchRoomsQuery query = new(q, minCapacity, ["Camera", "screen", "WHITEBOARD"]);
+        SearchRoomsQuery query = new(name, minCapacity, ["Camera", "screen", "WHITEBOARD"]);
 
         //Act
         TestValidationResult<SearchRoomsQuery> result = await Validator.TestValidateAsync(query, null, cancellationToken);
@@ -58,6 +58,6 @@ public sealed class SearchRoomsQueryValidatorTests
         TestValidationResult<SearchRoomsQuery> result = await Validator.TestValidateAsync(query, null, cancellationToken);
 
         //Assert
-        result.ShouldHaveValidationErrorFor(q => q.Q);
+        result.ShouldHaveValidationErrorFor(q => q.Name);
     }
 }

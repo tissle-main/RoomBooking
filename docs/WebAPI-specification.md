@@ -348,13 +348,13 @@ stateDiagram-v2
 
 Створення/редагування/видалення кімнат через API немає.
 
-### 5.1 `GET /api/rooms/search?q=&minCapacity=&equipment=Camera&equipment=Screen&isFree=` — **анонімно**
+### 5.1 `GET /api/rooms/search?name=&minCapacity=&equipment=Camera&equipment=Screen&isFree=` — **анонімно**
 
 Шукає в індексі Meilisearch `rooms`, **не в БД**: результат актуальний на момент останньої перебудови індексу (5.2).
 
 | Параметр | Зміст | Валідація (422) |
 |---|---|---|
-| `q` | назва кімнати; допускається невелика помилка (типова толерантність Meilisearch: 1 помилка для слів від 5 символів, 2 — від 9). Порожній/відсутній — усі кімнати | ≤ 100 символів |
+| `name` | назва кімнати; допускається невелика помилка (типова толерантність Meilisearch: 1 помилка для слів від 5 символів, 2 — від 9). Порожній/відсутній — усі кімнати | ≤ 100 символів |
 | `minCapacity` | кімната вміщує щонайменше стільки людей | `≥ 1` |
 | `equipment` | код обладнання, параметр повторюється; кімната має мати **кожен** переданий код | лише імена `RoomEquipmentCode`, регістр не важливий; числа не приймаються |
 | `isFree` | `true` — лише безкоштовні кімнати, `false` — лише платні; без параметра — і ті, й інші | `true`/`false` (інше значення — 400 від прив'язки параметра) |
@@ -365,7 +365,7 @@ stateDiagram-v2
 
 Meilisearch недоступний (немає з'єднання, `MeilisearchCommunicationError`/`HttpRequestException`, відповідь довша за `Search:RequestTimeout`, індексу `rooms` ще немає, або індекс має застарілі налаштування й відхиляє фільтр — `invalid_search_filter`, напр. `isFree` ще не filterable) → `503 Search.Unavailable`, не 500. Решта API від Meilisearch не залежить: WebAPI стартує без нього (AppHost не чекає на Meilisearch), health-check Meilisearch вимкнено, бронювання й розклад працюють.
 
-Приклад (DoD): `?minCapacity=8&equipment=Camera&equipment=Screen` на демо-даних повертає `Орбіта` (10, Camera+Screen, платна) і `Сатурн` (безкоштовна), але не `Комета` (6 місць) і не `Галактика` (лише Screen); з `&isFree=false` — лише `Орбіта`, з `&isFree=true` — лише `Сатурн`; `?q=Орбта` знаходить `Орбіта`.
+Приклад (DoD): `?minCapacity=8&equipment=Camera&equipment=Screen` на демо-даних повертає `Орбіта` (10, Camera+Screen, платна) і `Сатурн` (безкоштовна), але не `Комета` (6 місць) і не `Галактика` (лише Screen); з `&isFree=false` — лише `Орбіта`, з `&isFree=true` — лише `Сатурн`; `?name=Орбта` знаходить `Орбіта`.
 
 ### 5.2 `POST /api/search/rooms/rebuild` — JWT, роль `Admin`
 
@@ -690,7 +690,7 @@ flowchart TD
 | PUT | `/api/auth/refresh-token` | cookie | 200 + cookie |
 | POST | `/api/auth/generate-tokens` | — (лише `Testing`) | 200 |
 | GET | `/api/rooms` | — | 200 |
-| GET | `/api/rooms/search?q&minCapacity&equipment&isFree` | — | 200 / 503 |
+| GET | `/api/rooms/search?name&minCapacity&equipment&isFree` | — | 200 / 503 |
 | POST | `/api/search/rooms/rebuild` | JWT, роль `Admin` | 200 / 503 |
 | GET | `/api/bookings/active?roomId&day` | JWT | 200 |
 | POST | `/api/bookings/new` | JWT | 200 |

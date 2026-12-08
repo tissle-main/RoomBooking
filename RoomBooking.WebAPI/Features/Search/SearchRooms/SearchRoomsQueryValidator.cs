@@ -10,7 +10,7 @@ public sealed class SearchRoomsQueryValidator : AbstractValidator<SearchRoomsQue
 
     public SearchRoomsQueryValidator()
     {
-        base.RuleFor(q => q.Q).MaximumLength(RoomEntityConstaints.NameMaxLength);
+        base.RuleFor(q => q.Name).MaximumLength(RoomEntityConstaints.NameMaxLength);
         base.RuleFor(q => q.MinCapacity).GreaterThanOrEqualTo(RoomEntityConstaints.CapacityMin);
         base.RuleForEach(q => q.Equipment)
             .Must(IsKnownCode)
