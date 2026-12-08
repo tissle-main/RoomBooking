@@ -23,6 +23,7 @@ IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(
     secret: true,
     persist: true
 );
+IResourceBuilder<WireMockServerResource> maintenanceService = builder.AddMaintenanceService();
 
 webapi.WithExternalHttpEndpoints();
 ConfigureWebApi(webapi, receivesWebhooks: true);
@@ -56,4 +57,5 @@ void ConfigureWebApi(IResourceBuilder<DotnetProjectResource> api, bool receivesW
     api.WithExchangeRateEnvironment(settings.ExchangeRates);
     api.WithAccountantEnvironment(builder, settings.Accountant);
     api.WithAuthEnvironment(settings.Auth);
+    api.WithMaintenanceEnvironment(maintenanceService, settings.Maintenance);
 }

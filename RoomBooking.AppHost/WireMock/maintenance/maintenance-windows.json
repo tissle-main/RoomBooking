@@ -1,0 +1,14 @@
+{
+  "Guid": "4f0c8e52-9d1b-4a7e-b6f3-2c5d8a1e7b90",
+  "Title": "GET /maintenance-windows: the full list of maintenance windows",
+  "Priority": 10,
+  "Request": {
+    "Path": "/maintenance-windows",
+    "Methods": [ "GET" ]
+  },
+  "Response": {
+    "StatusCode": 200,
+    "Headers": { "Content-Type": "application/json" },
+    "Body": "[]"
+  }
+}
