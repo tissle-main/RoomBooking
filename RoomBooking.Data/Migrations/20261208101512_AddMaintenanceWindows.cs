@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace RoomBooking.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261208082315_AddMaintenanceWindows : Migration
+public partial class _20261208101512_AddMaintenanceWindows : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

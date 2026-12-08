@@ -12,8 +12,8 @@ using RoomBooking.Data;
 namespace RoomBooking.Data.Migrations;
 
 [DbContext(typeof(AppDbContext))]
-[Migration("20261208082315_AddMaintenanceWindows")]
-partial class _20261208082315_AddMaintenanceWindows
+[Migration("20261208101512_AddMaintenanceWindows")]
+partial class _20261208101512_AddMaintenanceWindows
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -416,6 +416,13 @@ partial class _20261208082315_AddMaintenanceWindows
                         ConcurrencyStamp = "70c9a82a-7e54-4222-a7ac-38de6fca92b4",
                         Name = "Accountant",
                         NormalizedName = "ACCOUNTANT"
+                    },
+                    new
+                    {
+                        Id = new Guid("3b1f6d0e-5c2a-4f87-9e41-8d6a2c7b0f13"),
+                        ConcurrencyStamp = "3b1f6d0e-5c2a-4f87-9e41-8d6a2c7b0f13",
+                        Name = "Admin",
+                        NormalizedName = "ADMIN"
                     });
             });
 
@@ -424,6 +431,9 @@ partial class _20261208082315_AddMaintenanceWindows
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Capacity")
+                    .HasColumnType("int");
 
                 b.Property<bool>("IsFree")
                     .HasColumnType("bit");
@@ -435,7 +445,24 @@ partial class _20261208082315_AddMaintenanceWindows
 
                 b.HasKey("Id");
 
-                b.ToTable("Rooms");
+                b.ToTable("Rooms", t =>
+                    {
+                        t.HasCheckConstraint("CK_Rooms_Capacity", "[Capacity] >= 1");
+                    });
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEquipmentEntity", b =>
+            {
+                b.Property<Guid>("RoomId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Code")
+                    .HasMaxLength(32)
+                    .HasColumnType("nvarchar(32)");
+
+                b.HasKey("RoomId", "Code");
+
+                b.ToTable("RoomEquipment");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Users.UserEntity", b =>
@@ -618,6 +645,17 @@ partial class _20261208082315_AddMaintenanceWindows
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEquipmentEntity", b =>
+            {
+                b.HasOne("RoomBooking.Data.Entities.Rooms.RoomEntity", "Room")
+                    .WithMany("Equipment")
+                    .HasForeignKey("RoomId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Room");
+            });
+
         modelBuilder.Entity("RoomBooking.Data.Entities.Bookings.BookingEntity", b =>
             {
                 b.Navigation("PaymentAttempts");
@@ -631,6 +669,8 @@ partial class _20261208082315_AddMaintenanceWindows
         modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEntity", b =>
             {
                 b.Navigation("Bookings");
+
+                b.Navigation("Equipment");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Users.UserEntity", b =>
