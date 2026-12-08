@@ -284,6 +284,25 @@ public sealed class MaintenanceImportTests(AppFixture thisApp)
         await userResponse.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
+    [Test]
+    public async ValueTask ReloadMappingsCommand_ShouldDropAdminApiMappingsAndReadTheFilesAgain(CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.SetMaintenanceWindowsAsync(cancellationToken, new Window("FAC-1", Guid.CreateVersion7(), At(10), At(11)));
+
+        //Act
+        ExecuteCommandResult result = await thisApp.ExecuteResourceCommandAsync(
+            AppHostResources.MaintenanceService, MaintenanceEnvironmentExtensions.ReloadMappingsCommandName, cancellationToken
+        );
+
+        //Assert
+        await Assert.That(result.Success).IsTrue().Because(result.Message ?? "");
+        IList<WireMock.Admin.Mappings.MappingModel> mappings = await thisApp.MaintenanceServiceAdmin.GetMappingsAsync(cancellationToken);
+        await Assert.That(mappings.Select(mapping => mapping.Guid)).DoesNotContain(TestMappingId);
+        await Assert.That(mappings.Select(mapping => mapping.Title)).Contains("GET /maintenance-windows: the full list of maintenance windows");
+    }
+
     private async ValueTask<(AdminSeeder.Admin Admin, RoomEntity Room)> ArrangeAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);

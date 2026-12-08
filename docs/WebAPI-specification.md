@@ -822,7 +822,7 @@ flowchart TD
 ]
 ```
 
-Локально й у тестах це ресурс Aspire `roombooking-maintenance` — WireMock.Net (`WireMock.Net.Aspire`). Відповідь задають JSON-мапінги в `RoomBooking.AppHost/WireMock/maintenance` (файли відстежуються: зміна підхоплюється без перезапуску). За замовчуванням мапінг повертає порожній список, бо id кімнат генеруються в кожній БД свої: щоб показати вікно, підставте `roomId` з `GET /api/rooms` у мапінг або задайте мапінг через admin API WireMock (`POST /__admin/mappings`). Інтеграційні тести керують відповіддю саме через admin API (`WireMock.Net.RestClient`).
+Локально й у тестах це ресурс Aspire `roombooking-maintenance` — WireMock.Net (`WireMock.Net.Aspire`). Відповідь задають JSON-мапінги в `RoomBooking.AppHost/WireMock/maintenance` (WireMock читає їх при старті; після правки файлу натисніть команду **Reload mappings** (`reload-mappings`) ресурсу `roombooking-maintenance` або перезапустіть ресурс — Docker Desktop на Windows не передає в контейнер сповіщень про зміну файлів, тож самі вони не підхоплюються. Команда також скидає мапінги, задані через admin API). За замовчуванням мапінг повертає порожній список, бо id кімнат генеруються в кожній БД свої: щоб показати вікно, підставте `roomId` з `GET /api/rooms` у мапінг або задайте мапінг через admin API WireMock (`POST /__admin/mappings`). Інтеграційні тести керують відповіддю саме через admin API (`WireMock.Net.RestClient`).
 
 ### 13.2 `POST /api/maintenance/import` — JWT, роль `Admin`
 

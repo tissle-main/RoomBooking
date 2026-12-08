@@ -68,6 +68,13 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         return new MeilisearchClient((string)parts["Endpoint"], (string)parts["MasterKey"]);
     }
 
+    /// <summary>Runs a command of an AppHost resource, as the dashboard does, and returns its result.</summary>
+    public async ValueTask<ExecuteCommandResult> ExecuteResourceCommandAsync(string resourceName, string commandName, CancellationToken cancellationToken)
+    {
+        ResourceCommandService commands = base.App.Services.GetRequiredService<ResourceCommandService>();
+        return await commands.ExecuteCommandAsync(resourceName, commandName, cancellationToken);
+    }
+
     /// <summary>
     /// Stops or starts a resource of the AppHost, as the dashboard's buttons do (<see cref="KnownResourceCommands"/>), and waits until
     /// the resource reaches <paramref name="state"/>.

@@ -7,20 +7,45 @@ namespace RoomBooking.AppHost.Extensions;
 public static class MaintenanceEnvironmentExtensions
 {
     public const string ImportCommandName = "import-maintenance";
+    public const string ReloadMappingsCommandName = "reload-mappings";
+    /// <summary>WireMock.Net's admin endpoint that drops every mapping and reads the static mapping files again.</summary>
+    private const string ReloadMappingsPath = "/__admin/mappings/reset";
+    /// <summary>The command's path is escaped as a whole (a <c>?</c> in it becomes <c>%3F</c>), so the query is added to the request.</summary>
+    private const string ReloadMappingsQuery = "reloadStaticMappings=true";
     private const string ImportPath = "/api/maintenance/import";
-    /// <summary>The static mappings of the maintenance service, next to this project; edits are picked up while it runs.</summary>
+    /// <summary>
+    /// The static mappings of the maintenance service, next to this project. WireMock watches the folder, but Docker Desktop on Windows
+    /// does not pass file change events into the container, so an edit is read only at start or by the reload-mappings command.
+    /// </summary>
     private const string MappingsFolder = "WireMock/maintenance";
 
     /// <summary>
     /// The facilities team's maintenance service for local runs: a WireMock.Net server that answers <c>GET /maintenance-windows</c>
-    /// from the JSON mappings in <c>WireMock/maintenance</c>. Tests replace the answer through its admin API.
+    /// from the JSON mappings in <c>WireMock/maintenance</c>. Tests replace the answer through its admin API. The
+    /// <c>reload-mappings</c> command reads the files again after an edit, and drops any mapping added through the admin API.
     /// </summary>
     public static IResourceBuilder<WireMockServerResource> AddMaintenanceService(this IDistributedApplicationBuilder builder)
     {
         return builder.AddWireMock(AppHostResources.MaintenanceService)
             .WithMappingsPath(Path.Combine(builder.AppHostDirectory, MappingsFolder))
             .WithReadStaticMappings()
-            .WithWatchStaticMappings();
+            .WithWatchStaticMappings()
+            .WithHttpCommand(
+                ReloadMappingsPath,
+                "Reload mappings",
+                commandName: ReloadMappingsCommandName,
+                commandOptions: new HttpCommandOptions
+                {
+                    Method = HttpMethod.Post,
+                    Description = "Reads the mapping files in WireMock/maintenance again, after they were edited.",
+                    IconName = "ArrowClockwise",
+                    PrepareRequest = context =>
+                    {
+                        context.Request.RequestUri = new UriBuilder(context.Request.RequestUri!) { Query = ReloadMappingsQuery }.Uri;
+                        return Task.CompletedTask;
+                    }
+                }
+            );
     }
 
     /// <summary>
