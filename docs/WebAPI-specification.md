@@ -26,8 +26,8 @@
 ## 1. Архітектура і конвеєр запиту
 
 - ASP.NET Core Minimal API + Mediator (source-generated, `Scoped`) + ErrorOr + FluentValidation + EF Core (SQL Server) + ASP.NET Identity.
-- Функціональність розбита на «фічі» (`FeatureProvider`), які реєструються в такому порядку: Serilog → Auth → EndpointExplorer → Rooms → Bookings → Payment → ExchangeRates → Email ([DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)).
-- Оркестрація — .NET Aspire (`RoomBooking.AppHost`): SQL Server, Mailpit (SMTP), WebAPI, PaymentSimulator.
+- Функціональність розбита на «фічі» (`FeatureProvider`), які реєструються в такому порядку: Serilog → Auth → EndpointExplorer → Rooms → Bookings → Payment → ExchangeRates → Email → Search ([DIContainer.cs](../RoomBooking.WebAPI/DIContainer.cs)).
+- Оркестрація — .NET Aspire (`RoomBooking.AppHost`): SQL Server, Mailpit (SMTP), Meilisearch (пошук кімнат), WebAPI, PaymentSimulator.
 
 ### Порядок обробки HTTP-запиту
 
@@ -78,8 +78,18 @@ HTTPS redirection
 | `Id` | Guid | PK, UUIDv7 |
 | `Name` | string | required, ≤ 100 |
 | `IsFree` | bool | required. `true` — бронювання не потребує оплати |
+| `Capacity` | int | required, check `CK_Rooms_Capacity`: `≥ 1`. Кімнати, створені до появи поля, отримали `4` |
 
 Ціни у кімнати **немає**.
+
+**RoomEquipment** (`RoomEquipment`) — обладнання кімнати
+
+| Поле | Тип | Обмеження |
+|---|---|---|
+| `RoomId` | Guid | PK (разом із `Code`), FK → Room, cascade delete |
+| `Code` | string ≤ 32 | PK (разом із `RoomId`); ім'я елемента фіксованого enum `RoomEquipmentCode`: `Camera`, `Screen`, `Microphone`, `Whiteboard`, `Speakerphone` |
+
+Кожен код у кімнати щонайбільше один раз.
 
 **Booking** (`Bookings`)
 
@@ -221,6 +231,7 @@ stateDiagram-v2
 | `NotFound` | 404 |
 | `Unauthorized` | 401 |
 | `Forbidden` | 403 |
+| Custom `503` (`ErrorExtensions.ServiceUnavailableErrorType`) | 503 |
 | `Error.Custom` з типом 400–599 | цей статус (502, 504 — помилки сервісу технічних робіт, див. 13) |
 | інше | 500 |
 
@@ -274,8 +285,10 @@ stateDiagram-v2
 | `Maintenance.SourceResponseInvalid` | Custom → 502 | import (відповідь не є коректним повним списком; по одній помилці на проблему, до 20) |
 | `Maintenance.ImportInProgress` | Conflict → 409 | import (інший імпорт триває довше за 5 с) |
 | `Email.SmtpNotConfigured`, `Email.DeliveryFailed` | — | лише внутрішньо, у `EmailOutbox.LastError` |
+| `Search.Unavailable` | Custom → 503 | пошук кімнат, перебудова індексу (Meilisearch не відповідає, тайм-аут, індексу `rooms` немає) |
+| `UnknownEquipment` | Validation → 422 (ключ `equipment[i]`) | пошук кімнат (невідомий код обладнання) |
 
-> JSON-серіалізація enum-ів — **числами** (`JsonStringEnumConverter` не підключено).
+> JSON-серіалізація enum-ів — **числами** (`JsonStringEnumConverter` глобально не підключено). Виняток — `RoomEquipmentCode`: пишеться іменем (`"Camera"`), бо атрибут `[JsonConverter]` стоїть на самому enum.
 
 ---
 
@@ -285,7 +298,7 @@ stateDiagram-v2
 
 - Схема — JWT Bearer, HMAC-SHA256, ключ/issuer/audience/термін — секція `Jwt` (`Issuer`, `Audience`, `Key`, `ExpireMinutes`; усі required, валідація на старті).
 - Валідуються issuer, audience, підпис, lifetime; **`ClockSkew = 0`**.
-- Claims access-токена: `sub` = UserId, `email`, ролі (`ClaimTypes.Role`). Ролей у системі зараз не призначається.
+- Claims access-токена: `sub` = UserId, `email`, ролі (`ClaimTypes.Role`). Ролі `Accountant` і `Admin` створюються міграціями; їх отримують лише облікові записи, які створює старт застосунку (див. розділ 10), або ті, кому роль видали в БД.
 - Refresh-токен: 128 символів base64 від 128 криптовипадкових байтів; термін — `RefreshToken:ExpireDays`.
 - Refresh-токен віддається **лише в cookie** `refresh-token`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/auth/refresh-token`, `Expires = ExpiresAt`.
 - Політика паролів (і Identity, і regex валідатора): мінімум 8 символів, щонайменше одна мала, одна велика літера, одна цифра; regex `^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z\d]{8,}$` — **дозволені лише латинські літери та цифри**, спецсимволи заборонені.
@@ -336,11 +349,57 @@ stateDiagram-v2
 
 ### `GET /api/rooms` — **анонімно**
 
-Повертає всі кімнати без фільтрів і пагінації: `[{ "id", "name", "isFree" }]`.
+Повертає всі кімнати з БД без фільтрів і пагінації: `[{ "id", "name", "isFree", "capacity", "equipment": ["Camera", "Screen"] }]` (коди обладнання впорядковані за enum).
 
-Початкові дані (seed, якщо таблиця порожня): `Room 1` (безкоштовна), `Room 2`, `Room 3` (платні).
+Початкові дані (seed на кожному старті): кожна демо-кімната додається, якщо кімнати з такою назвою ще немає, — і в порожню, і в наявну БД; наявні кімнати (зокрема змінені демо-кімнати) не чіпаються.
+
+| Назва | Місць | Обладнання | Оплата |
+|---|---|---|---|
+| `Room 1` | 4 | — | безкоштовна |
+| `Room 2`, `Room 3` | 4 | — | платні |
+| `Орбіта` | 10 | Camera, Screen, Microphone | платна |
+| `Комета` | 6 | Camera, Screen | платна |
+| `Галактика` | 12 | Screen, Whiteboard | платна |
+| `Сатурн` | 16 | Camera, Screen, Microphone, Speakerphone | безкоштовна |
+| `Зеніт` | 4 | Whiteboard | платна |
 
 Створення/редагування/видалення кімнат через API немає.
+
+### 5.1 `GET /api/rooms/search?name=&minCapacity=&equipment=Camera&equipment=Screen&isFree=` — **анонімно**
+
+Шукає в індексі Meilisearch `rooms`, **не в БД**: результат актуальний на момент останньої перебудови індексу (5.2).
+
+| Параметр | Зміст | Валідація (422) |
+|---|---|---|
+| `name` | назва кімнати; допускається невелика помилка (типова толерантність Meilisearch: 1 помилка для слів від 5 символів, 2 — від 9). Порожній/відсутній — усі кімнати | ≤ 100 символів |
+| `minCapacity` | кімната вміщує щонайменше стільки людей | `≥ 1` |
+| `equipment` | код обладнання, параметр повторюється; кімната має мати **кожен** переданий код | лише імена `RoomEquipmentCode`, регістр не важливий; числа не приймаються |
+| `isFree` | `true` — лише безкоштовні кімнати, `false` — лише платні; без параметра — і ті, й інші | `true`/`false` (інше значення — 400 від прив'язки параметра) |
+
+Усі задані умови поєднуються через `AND`. Фільтр Meilisearch: `capacity >= N AND equipment = "Camera" AND equipment = "Screen" AND isFree = true` (по одній умові на код, дублікати прибираються; `isFree` — лише якщо параметр передано).
+
+Успіх `200`: `[{ "id", "name", "isFree", "capacity", "equipment" }]` у порядку релевантності, не більше 100.
+
+Meilisearch недоступний (немає з'єднання, `MeilisearchCommunicationError`/`HttpRequestException`, відповідь довша за `Search:RequestTimeout`, індексу `rooms` ще немає, або індекс має застарілі налаштування й відхиляє фільтр — `invalid_search_filter`, напр. `isFree` ще не filterable) → `503 Search.Unavailable`, не 500. Решта API від Meilisearch не залежить: WebAPI стартує без нього (AppHost не чекає на Meilisearch), health-check Meilisearch вимкнено, бронювання й розклад працюють.
+
+Приклад (DoD): `?minCapacity=8&equipment=Camera&equipment=Screen` на демо-даних повертає `Орбіта` (10, Camera+Screen, платна) і `Сатурн` (безкоштовна), але не `Комета` (6 місць) і не `Галактика` (лише Screen); з `&isFree=false` — лише `Орбіта`, з `&isFree=true` — лише `Сатурн`; `?name=Орбта` знаходить `Орбіта`.
+
+### 5.2 `POST /api/search/rooms/rebuild` — JWT, роль `Admin`
+
+Читає всі кімнати з БД і атомарно замінює індекс `rooms`:
+
+1. Створюється тимчасовий індекс `rooms_tmp_<guid>` (свій для кожної перебудови, тож дві одночасні перебудови — два інстанси WebAPI на старті — не заважають одна одній) з налаштуваннями `searchableAttributes: [name]`, `filterableAttributes: [capacity, equipment, isFree]`, типова толерантність до помилок.
+2. У нього додаються документи `{ id, name, capacity, equipment: [string], isFree }`; кожна задача Meilisearch очікується (`Search:TaskTimeout`), неуспішна задача — виняток.
+3. `swapIndexes(rooms, rooms_tmp_…)`; якщо `rooms` ще немає — swap із `rename: true`. Якщо обраний варіант не вдався (інша перебудова встигла створити/замінити `rooms`), один раз пробується інший.
+4. Тимчасовий індекс (тепер зі старими даними) видаляється.
+
+Пошук бачить або старий, або повний новий індекс; змінені кімнати оновлюються, видалені зникають, повторна перебудова не дублює результати.
+
+Успіх `200`: `{ "rooms": <кількість кімнат в індексі> }`. Без токена → 401, без ролі `Admin` → 403, Meilisearch недоступний → `503 Search.Unavailable`.
+
+Інші тригери перебудови:
+- команда Aspire `rebuild-search-index` («Rebuild search index») на ресурсі WebAPI: AppHost входить як адміністратор (`Admin:Email` + параметр `admin-password`) і викликає цей ендпоінт; команда є лише коли адміністратора налаштовано;
+- `RoomSearchIndexInitializer` (`BackgroundService`) після старту: якщо індексу `rooms` немає **або його `searchableAttributes`/`filterableAttributes` (як множини) відрізняються від очікуваних** — повністю перебудовує його (не лише налаштування: у документах старого індексу може не бути нових полів, як `isFree`); якщо індекс актуальний — не чіпає. Тож індекс, побудований до появи фільтра `isFree`, оновлюється на першому старті нової версії без ручного кроку; до того пошук із `isFree` дає 503. Поки Meilisearch не відповідає, повторює з паузою 2 с → … → 1 хв. Помилки лише логуються, API вони не зупиняють. Періодичної перебудови немає.
 
 ---
 
@@ -631,17 +690,20 @@ flowchart TD
 | `Email:Support` | `Address` | формат email, на старті; порожнє допустимо |
 | `Accountant` | `Email`, `Password` — обліковий запис бухгалтера, який створюється на старті | формат email; без обох значень запис не створюється |
 | `Maintenance` | `BaseUrl` (адреса сервісу технічних робіт; AppHost передає адресу ресурсу `roombooking-maintenance`), `TimeoutSeconds` (1..300, def 10; у тестах 3) | DataAnnotations, на старті |
-| ConnectionStrings | `appdb` (SQL Server), `mailpit` | |
+| `Admin` | `Email`, `Password` — обліковий запис адміністратора (роль `Admin`), який створюється на старті | формат email; без обох значень запис не створюється |
+| `Search` | `RequestTimeout` (def `00:00:05`, 0.1 с..5 хв), `TaskTimeout` (def `00:01:00`, 1 с..1 год) | DataAnnotations, на старті |
+| ConnectionStrings | `appdb` (SQL Server), `mailpit`, `roombooking-meilisearch` (`Endpoint=…;MasterKey=…`) | |
 
-Джерела: appsettings, user secrets, змінні середовища від Aspire AppHost (`Payment__WebhookSecret` генерується AppHost-ом, ≥32 символи, і передається і в API, і в симулятор; у `Development` AppHost передає `Accountant__Email` з власного `Accountant:Email` і `Accountant__Password` — згенерований параметр `accountant-password`: 20 символів, лише літери й цифри, щонайменше по одній малій, великій і цифрі).
+Джерела: appsettings, user secrets, змінні середовища від Aspire AppHost (`Payment__WebhookSecret` генерується AppHost-ом, ≥32 символи, і передається і в API, і в симулятор; у `Development` AppHost передає `Accountant__Email` з власного `Accountant:Email` і `Accountant__Password` — згенерований параметр `accountant-password`: 20 символів, лише літери й цифри, щонайменше по одній малій, великій і цифрі; так само `Admin__Email` і `Admin__Password` з параметра `admin-password`). Майстер-ключ Meilisearch — згенерований параметр `meilisearch-master-key`; у `Development` контейнер Meilisearch постійний і з томом даних, у `Testing` (`Search:Persistent = false`) — на одну сесію.
 
 ### Послідовність старту
 
 1. Реєстрація сервісів фіч.
 2. `Database.Migrate()` — автоматичне застосування міграцій.
-3. Seed кімнат, якщо таблиця порожня; потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, якщо запису з цим email немає, створює його разом із роллю `Accountant` в одній транзакції. Наявний запис не змінюється ніколи: з роллю — це бухгалтер із попереднього старту; без ролі — email належить звичайному користувачу, його права лишаються як є, у лог пишеться помилка про конфлікт (email і id користувача), старт триває. Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком.
+3. Seed демо-кімнат (кожна, якої за назвою ще немає, див. розділ 5); потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, якщо запису з цим email немає, створює його разом із роллю `Accountant` в одній транзакції. Наявний запис не змінюється ніколи: з роллю — це бухгалтер із попереднього старту; без ролі — email належить звичайному користувачу, його права лишаються як є, у лог пишеться помилка про конфлікт (email і id користувача), старт триває. Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком. Після нього так само працює `AdminAccountSeeder` (секція `Admin`, роль `Admin`).
 4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
 5. Aspire default endpoints (health тощо) + ендпоінти фіч.
+6. У фоні — `RoomSearchIndexInitializer` (будує індекс пошуку, якщо його немає або налаштування застарілі; див. 5.2).
 
 ### Зведення ендпоінтів
 
@@ -652,6 +714,8 @@ flowchart TD
 | PUT | `/api/auth/refresh-token` | cookie | 200 + cookie |
 | POST | `/api/auth/generate-tokens` | — (лише `Testing`) | 200 |
 | GET | `/api/rooms` | — | 200 |
+| GET | `/api/rooms/search?name&minCapacity&equipment&isFree` | — | 200 / 503 |
+| POST | `/api/search/rooms/rebuild` | JWT, роль `Admin` | 200 / 503 |
 | GET | `/api/bookings/active?roomId&day` | JWT | 200 |
 | POST | `/api/bookings/new` | JWT | 200 |
 | PATCH | `/api/bookings/{id}` | JWT | 204 |

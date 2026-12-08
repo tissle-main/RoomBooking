@@ -14,6 +14,7 @@
     <PackageReference Include="Arshid.Aspire.ApiDocs.Extensions" Version="17.0.0.1" />
     <PackageReference Include="Aspire.Hosting.SqlServer" Version="17.0.0" />
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.MailPit" Version="17.0.0" />
+    <PackageReference Include="CommunityToolkit.Aspire.Hosting.Meilisearch" Version="17.0.0" />
     <PackageReference Include="CommunityToolkit.Aspire.Hosting.SqlServer.Extensions" Version="17.0.0" />
     <PackageReference Include="WireMock.Net.Aspire" Version="2.36.0" />
   </ItemGroup>

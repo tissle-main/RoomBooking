@@ -1,4 +1,4 @@
-using RoomBooking.Data;
+﻿using RoomBooking.Data;
 using RoomBooking.Testing;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Data.Entities.Rooms;
@@ -40,8 +40,10 @@ public sealed class FillLegacyPaymentConversionMigrationTests(AppFixture thisApp
         {
             await db.GetService<IMigrator>().MigrateAsync(MigrationBefore, cancellationToken);
             UserEntity user = new() { UserName = TestUsers.UniqueEmail(), Email = "user@example.test" };
+            //The room is written with the columns it had at MigrationBefore: the current model has columns added later (Capacity).
             RoomEntity room = new() { Name = "Room" };
-            await db.AddRangeAsync([user, room], cancellationToken);
+            await db.Database.ExecuteSqlAsync($"INSERT INTO Rooms (Id, Name, IsFree) VALUES ({room.Id}, {room.Name}, {room.IsFree})", cancellationToken);
+            await db.AddAsync(user, cancellationToken);
             BookingEntity booking = TestBookings.Create(room.Id, user.Id, paymentState: BookingPaymentState.PaymentSucceded);
             await db.Bookings.AddAsync(booking, cancellationToken);
             DateTime createdAt = new(2026, 11, 30, 23, 30, 0, DateTimeKind.Utc);

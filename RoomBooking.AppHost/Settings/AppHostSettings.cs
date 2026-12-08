@@ -10,6 +10,8 @@ public sealed class AppHostSettings
     public PaymentSettings Payment { get; set; } = new();
     public ExchangeRateSettings ExchangeRates { get; set; } = new();
     public AccountantSettings Accountant { get; set; } = new();
+    public AdminSettings Admin { get; set; } = new();
+    public SearchSettings Search { get; set; } = new();
     public AuthSettings Auth { get; set; } = new();
     public WebApiSettings WebApi { get; set; } = new();
     public MaintenanceSettings Maintenance { get; set; } = new();
@@ -64,6 +66,14 @@ public sealed class AppHostSettings
             Accountant = new AccountantSettings
             {
                 Email = configuration["Accountant:Email"]
+            },
+            Admin = new AdminSettings
+            {
+                Email = configuration["Admin:Email"]
+            },
+            Search = new SearchSettings
+            {
+                Persistent = configuration.GetValue("Search:Persistent", new SearchSettings().Persistent)
             },
             Auth = new AuthSettings
             {

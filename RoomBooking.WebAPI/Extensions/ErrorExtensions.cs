@@ -11,6 +11,12 @@ public static class ErrorExtensions
     public const string PropertyNameMetadataKey = "PropertyName";
 
     /// <summary>
+    /// The custom <see cref="ErrorType"/> (<see cref="Error.Custom"/>) of an error that means a service the request needs is down,
+    /// answered with <c>503 Service Unavailable</c>.
+    /// </summary>
+    public const int ServiceUnavailableErrorType = StatusCodes.Status503ServiceUnavailable;
+
+    /// <summary>
     /// The key of a validation error in the 422 response: the invalid property in JSON naming (<c>email</c>, <c>period.start</c>),
     /// or the error code when the error does not name a property.
     /// </summary>
@@ -35,6 +41,7 @@ public static class ErrorExtensions
                 ErrorType.NotFound => StatusCodes.Status404NotFound,
                 ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
                 ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+                (ErrorType)ServiceUnavailableErrorType => StatusCodes.Status503ServiceUnavailable,
                 //A custom error type that is an HTTP error status (Error.Custom(502, ...)) is that status.
                 _ when (int)error.Type is >= 400 and <= 599 => (int)error.Type,
                 _ => StatusCodes.Status500InternalServerError
