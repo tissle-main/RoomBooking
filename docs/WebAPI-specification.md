@@ -343,12 +343,12 @@ stateDiagram-v2
 | `Орбіта` | 10 | Camera, Screen, Microphone | платна |
 | `Комета` | 6 | Camera, Screen | платна |
 | `Галактика` | 12 | Screen, Whiteboard | платна |
-| `Сатурн` | 16 | Camera, Screen, Microphone, Speakerphone | платна |
+| `Сатурн` | 16 | Camera, Screen, Microphone, Speakerphone | безкоштовна |
 | `Зеніт` | 4 | Whiteboard | платна |
 
 Створення/редагування/видалення кімнат через API немає.
 
-### 5.1 `GET /api/rooms/search?q=&minCapacity=&equipment=Camera&equipment=Screen` — **анонімно**
+### 5.1 `GET /api/rooms/search?q=&minCapacity=&equipment=Camera&equipment=Screen&isFree=` — **анонімно**
 
 Шукає в індексі Meilisearch `rooms`, **не в БД**: результат актуальний на момент останньої перебудови індексу (5.2).
 
@@ -357,20 +357,21 @@ stateDiagram-v2
 | `q` | назва кімнати; допускається невелика помилка (типова толерантність Meilisearch: 1 помилка для слів від 5 символів, 2 — від 9). Порожній/відсутній — усі кімнати | ≤ 100 символів |
 | `minCapacity` | кімната вміщує щонайменше стільки людей | `≥ 1` |
 | `equipment` | код обладнання, параметр повторюється; кімната має мати **кожен** переданий код | лише імена `RoomEquipmentCode`, регістр не важливий; числа не приймаються |
+| `isFree` | `true` — лише безкоштовні кімнати, `false` — лише платні; без параметра — і ті, й інші | `true`/`false` (інше значення — 400 від прив'язки параметра) |
 
-Фільтр Meilisearch: `capacity >= N AND equipment = "Camera" AND equipment = "Screen"` (по одній умові на код, дублікати прибираються).
+Усі задані умови поєднуються через `AND`. Фільтр Meilisearch: `capacity >= N AND equipment = "Camera" AND equipment = "Screen" AND isFree = true` (по одній умові на код, дублікати прибираються; `isFree` — лише якщо параметр передано).
 
 Успіх `200`: `[{ "id", "name", "isFree", "capacity", "equipment" }]` у порядку релевантності, не більше 100.
 
-Meilisearch недоступний (немає з'єднання, `MeilisearchCommunicationError`/`HttpRequestException`, відповідь довша за `Search:RequestTimeout`, індексу `rooms` ще немає) → `503 Search.Unavailable`. Решта API від Meilisearch не залежить: WebAPI стартує без нього (AppHost не чекає на Meilisearch), health-check Meilisearch вимкнено, бронювання й розклад працюють.
+Meilisearch недоступний (немає з'єднання, `MeilisearchCommunicationError`/`HttpRequestException`, відповідь довша за `Search:RequestTimeout`, індексу `rooms` ще немає, або індекс має застарілі налаштування й відхиляє фільтр — `invalid_search_filter`, напр. `isFree` ще не filterable) → `503 Search.Unavailable`, не 500. Решта API від Meilisearch не залежить: WebAPI стартує без нього (AppHost не чекає на Meilisearch), health-check Meilisearch вимкнено, бронювання й розклад працюють.
 
-Приклад (DoD): `?minCapacity=8&equipment=Camera&equipment=Screen` на демо-даних повертає `Орбіта` (10, Camera+Screen) і `Сатурн`, але не `Комета` (6 місць) і не `Галактика` (лише Screen); `?q=Орбта` знаходить `Орбіта`.
+Приклад (DoD): `?minCapacity=8&equipment=Camera&equipment=Screen` на демо-даних повертає `Орбіта` (10, Camera+Screen, платна) і `Сатурн` (безкоштовна), але не `Комета` (6 місць) і не `Галактика` (лише Screen); з `&isFree=false` — лише `Орбіта`, з `&isFree=true` — лише `Сатурн`; `?q=Орбта` знаходить `Орбіта`.
 
 ### 5.2 `POST /api/search/rooms/rebuild` — JWT, роль `Admin`
 
 Читає всі кімнати з БД і атомарно замінює індекс `rooms`:
 
-1. Створюється тимчасовий індекс `rooms_tmp_<guid>` (свій для кожної перебудови, тож дві одночасні перебудови — два інстанси WebAPI на старті — не заважають одна одній) з налаштуваннями `searchableAttributes: [name]`, `filterableAttributes: [capacity, equipment]`, типова толерантність до помилок.
+1. Створюється тимчасовий індекс `rooms_tmp_<guid>` (свій для кожної перебудови, тож дві одночасні перебудови — два інстанси WebAPI на старті — не заважають одна одній) з налаштуваннями `searchableAttributes: [name]`, `filterableAttributes: [capacity, equipment, isFree]`, типова толерантність до помилок.
 2. У нього додаються документи `{ id, name, capacity, equipment: [string], isFree }`; кожна задача Meilisearch очікується (`Search:TaskTimeout`), неуспішна задача — виняток.
 3. `swapIndexes(rooms, rooms_tmp_…)`; якщо `rooms` ще немає — swap із `rename: true`. Якщо обраний варіант не вдався (інша перебудова встигла створити/замінити `rooms`), один раз пробується інший.
 4. Тимчасовий індекс (тепер зі старими даними) видаляється.
@@ -381,7 +382,7 @@ Meilisearch недоступний (немає з'єднання, `MeilisearchCo
 
 Інші тригери перебудови:
 - команда Aspire `rebuild-search-index` («Rebuild search index») на ресурсі WebAPI: AppHost входить як адміністратор (`Admin:Email` + параметр `admin-password`) і викликає цей ендпоінт; команда є лише коли адміністратора налаштовано;
-- `RoomSearchIndexInitializer` (`BackgroundService`) після старту: якщо індексу `rooms` немає — будує його; якщо є — не чіпає. Поки Meilisearch не відповідає, повторює з паузою 2 с → … → 1 хв. Помилки лише логуються, API вони не зупиняють. Періодичної перебудови немає.
+- `RoomSearchIndexInitializer` (`BackgroundService`) після старту: якщо індексу `rooms` немає **або його `searchableAttributes`/`filterableAttributes` (як множини) відрізняються від очікуваних** — повністю перебудовує його (не лише налаштування: у документах старого індексу може не бути нових полів, як `isFree`); якщо індекс актуальний — не чіпає. Тож індекс, побудований до появи фільтра `isFree`, оновлюється на першому старті нової версії без ручного кроку; до того пошук із `isFree` дає 503. Поки Meilisearch не відповідає, повторює з паузою 2 с → … → 1 хв. Помилки лише логуються, API вони не зупиняють. Періодичної перебудови немає.
 
 ---
 
@@ -678,7 +679,7 @@ flowchart TD
 3. Seed демо-кімнат (кожна, якої за назвою ще немає, див. розділ 5); потім `AccountantAccountSeeder`: якщо задано `Accountant:Email` і `Accountant:Password`, якщо запису з цим email немає, створює його разом із роллю `Accountant` в одній транзакції. Наявний запис не змінюється ніколи: з роллю — це бухгалтер із попереднього старту; без ролі — email належить звичайному користувачу, його права лишаються як є, у лог пишеться помилка про конфлікт (email і id користувача), старт триває. Наявний запис зберігає свій пароль. Пароль, що не відповідає правилам, зупиняє старт винятком. Після нього так само працює `AdminAccountSeeder` (секція `Admin`, роль `Admin`).
 4. Middleware: HTTPS redirect → Serilog request logging → Authentication → Authorization; у `Development` — Swagger UI, OpenAPI (`/openapi/v1.json`), Scalar.
 5. Aspire default endpoints (health тощо) + ендпоінти фіч.
-6. У фоні — `RoomSearchIndexInitializer` (будує індекс пошуку, якщо його немає; див. 5.2).
+6. У фоні — `RoomSearchIndexInitializer` (будує індекс пошуку, якщо його немає або налаштування застарілі; див. 5.2).
 
 ### Зведення ендпоінтів
 
@@ -689,7 +690,7 @@ flowchart TD
 | PUT | `/api/auth/refresh-token` | cookie | 200 + cookie |
 | POST | `/api/auth/generate-tokens` | — (лише `Testing`) | 200 |
 | GET | `/api/rooms` | — | 200 |
-| GET | `/api/rooms/search?q&minCapacity&equipment` | — | 200 / 503 |
+| GET | `/api/rooms/search?q&minCapacity&equipment&isFree` | — | 200 / 503 |
 | POST | `/api/search/rooms/rebuild` | JWT, роль `Admin` | 200 / 503 |
 | GET | `/api/bookings/active?roomId&day` | JWT | 200 |
 | POST | `/api/bookings/new` | JWT | 200 |

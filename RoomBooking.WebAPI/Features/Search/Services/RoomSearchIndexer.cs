@@ -51,6 +51,24 @@ public sealed class RoomSearchIndexer(
         return documents.Length;
     }
 
+    /// <summary>
+    /// Whether the index exists and has <see cref="RoomSearchIndex.Settings"/>. An index built by an older version of the API (with
+    /// other searchable or filterable attributes) is not current: its documents may also lack fields added since, so it is rebuilt,
+    /// not only given new settings.
+    /// </summary>
+    public async ValueTask<bool> IndexIsCurrentAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            Settings live = await CallAsync(token => thisClient.Index(RoomSearchIndex.Name).GetSettingsAsync(token), cancellationToken);
+            return RoomSearchIndex.HasExpectedSettings(live);
+        }
+        catch(MeilisearchApiError error) when (error.Code == RoomSearchIndex.IndexNotFoundCode)
+        {
+            return false;
+        }
+    }
+
     public async ValueTask<bool> IndexExistsAsync(CancellationToken cancellationToken)
     {
         try

@@ -19,7 +19,7 @@ public static class RoomDemoData
             Room("Орбіта", 10, RoomEquipmentCode.Camera, RoomEquipmentCode.Screen, RoomEquipmentCode.Microphone),
             Room("Комета", 6, RoomEquipmentCode.Camera, RoomEquipmentCode.Screen),
             Room("Галактика", 12, RoomEquipmentCode.Screen, RoomEquipmentCode.Whiteboard),
-            Room("Сатурн", 16, RoomEquipmentCode.Camera, RoomEquipmentCode.Screen, RoomEquipmentCode.Microphone, RoomEquipmentCode.Speakerphone),
+            Room("Сатурн", isFree: true, 16, RoomEquipmentCode.Camera, RoomEquipmentCode.Screen, RoomEquipmentCode.Microphone, RoomEquipmentCode.Speakerphone),
             Room("Зеніт", 4, RoomEquipmentCode.Whiteboard)
         ];
     }

@@ -23,7 +23,7 @@ public sealed class SearchRoomsHandler(
     {
         SearchQuery search = new()
         {
-            Filter = RoomSearchFilter.Build(query.MinCapacity, query.EquipmentCodes),
+            Filter = RoomSearchFilter.Build(query.MinCapacity, query.EquipmentCodes, query.IsFree),
             Limit = RoomSearchIndex.MaxResults
         };
         try

@@ -11,16 +11,17 @@ public static class SearchRoomsEndpoint
 {
     public const string UrlPath = "/api/rooms/search";
 
-    /// <summary><c>GET /api/rooms/search?q=Орбіта&amp;minCapacity=8&amp;equipment=Camera&amp;equipment=Screen</c></summary>
+    /// <summary><c>GET /api/rooms/search?q=Орбіта&amp;minCapacity=8&amp;equipment=Camera&amp;equipment=Screen&amp;isFree=false</c></summary>
     private static async Task<IResult> SearchRooms(
         [FromQuery] string? q,
         [FromQuery] int? minCapacity,
         [FromQuery] string[]? equipment,
+        [FromQuery] bool? isFree,
         [FromServices] IMediator mediator,
         CancellationToken cancellationToken
     )
     {
-        ErrorOr<RoomDto[]> errorOrRooms = await mediator.Send(new SearchRoomsQuery(q, minCapacity, equipment), cancellationToken);
+        ErrorOr<RoomDto[]> errorOrRooms = await mediator.Send(new SearchRoomsQuery(q, minCapacity, equipment, isFree), cancellationToken);
         return errorOrRooms.ToHttpResult();
     }
     public static void MapSearchRoomsEndpoint(this WebApplication app)

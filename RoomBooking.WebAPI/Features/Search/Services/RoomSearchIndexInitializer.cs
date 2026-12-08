@@ -1,9 +1,10 @@
 namespace RoomBooking.WebAPI.Features.Search.Services;
 
 /// <summary>
-/// Builds the room index after startup when Meilisearch has none (a new or emptied server). The Web API does not wait for
-/// Meilisearch, so this runs in the background and retries, with growing pauses, until Meilisearch answers. An index that already
-/// exists is left alone: after rooms change, an administrator rebuilds it.
+/// Builds the room index after startup when Meilisearch has none (a new or emptied server) or when the live index has other
+/// settings than this version of the API expects (it was built before a field became searchable or filterable, such as
+/// <c>isFree</c>). The Web API does not wait for Meilisearch, so this runs in the background and retries, with growing pauses,
+/// until Meilisearch answers. A current index is left alone: after rooms change, an administrator rebuilds it.
 /// </summary>
 public sealed class RoomSearchIndexInitializer(IServiceScopeFactory thisScopeFactory, ILogger<RoomSearchIndexInitializer> thisLogger) : BackgroundService
 {
@@ -19,9 +20,9 @@ public sealed class RoomSearchIndexInitializer(IServiceScopeFactory thisScopeFac
             {
                 await using AsyncServiceScope scope = thisScopeFactory.CreateAsyncScope();
                 RoomSearchIndexer indexer = scope.ServiceProvider.GetRequiredService<RoomSearchIndexer>();
-                if(await indexer.IndexExistsAsync(stoppingToken))
+                if(await indexer.IndexIsCurrentAsync(stoppingToken))
                 {
-                    thisLogger.LogInformation("The room search index exists; it is not rebuilt at startup.");
+                    thisLogger.LogInformation("The room search index exists and has the expected settings; it is not rebuilt at startup.");
                     return;
                 }
                 await indexer.RebuildAsync(stoppingToken);

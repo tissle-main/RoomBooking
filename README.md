@@ -268,13 +268,13 @@ Roles travel in the access token, so the user gets the new role with the next lo
 
 Aspire starts Meilisearch (`CommunityToolkit.Aspire.Hosting.Meilisearch`, resource `roombooking-meilisearch`) with a master key generated once and kept in the AppHost user secrets as `meilisearch-master-key`. In Development the container and its data volume persist between runs; tests get a fresh one per run.
 
-`GET /api/rooms/search?q=Орбта&minCapacity=8&equipment=Camera&equipment=Screen` (anonymous) returns the rooms whose name matches `q` with a small typo allowed, that seat at least `minCapacity` people and have **every** listed equipment code (`Camera`, `Screen`, `Microphone`, `Whiteboard`, `Speakerphone`). It reads the Meilisearch index, not the database, so it shows the rooms as of the last index rebuild.
+`GET /api/rooms/search?q=Орбта&minCapacity=8&equipment=Camera&equipment=Screen&isFree=false` (anonymous) returns the rooms whose name matches `q` with a small typo allowed, that seat at least `minCapacity` people, have **every** listed equipment code (`Camera`, `Screen`, `Microphone`, `Whiteboard`, `Speakerphone`) and, with `isFree`, are free (`true`) or paid (`false`). Every parameter is optional; they combine with AND. It reads the Meilisearch index, not the database, so it shows the rooms as of the last index rebuild.
 
 The Web API does not wait for Meilisearch and its health check ignores it: when Meilisearch is down, search answers `503` (`Search.Unavailable`), while bookings, the schedule and everything else keep working.
 
 **Rebuilding the index.** The index is built from the database into a temporary index and swapped in atomically, so changed rooms are updated, deleted rooms disappear and results are never duplicated. It is rebuilt:
 
-- at startup, in the background, when Meilisearch has no `rooms` index yet (retrying until Meilisearch answers);
+- at startup, in the background, when Meilisearch has no `rooms` index yet or the index has other searchable/filterable attributes than this version expects, e.g. one built before `isFree` was filterable (retrying until Meilisearch answers);
 - with the **Rebuild search index** command on `roombooking-webapi` in the Aspire dashboard;
 - with `POST /api/search/rooms/rebuild` as a user with the `Admin` role (`401` without a token, `403` without the role).
 

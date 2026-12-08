@@ -1,4 +1,5 @@
 using System.Net;
+using Meilisearch;
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.EntityFrameworkCore;
 using RoomBooking.Testing;
@@ -38,9 +39,15 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         }
     }
 
-    private async ValueTask<RoomDto[]> SearchAsync(CancellationToken cancellationToken, string? q = null, int? minCapacity = null, params RoomEquipmentCode[] equipment)
+    private async ValueTask<RoomDto[]> SearchAsync(
+        CancellationToken cancellationToken,
+        string? q = null,
+        int? minCapacity = null,
+        bool? isFree = null,
+        params RoomEquipmentCode[] equipment
+    )
     {
-        (HttpResponseMessage message, RoomDto[]? rooms) = await thisApp.HttpClient.SendSearchRoomsAndReadAsync(cancellationToken, q, minCapacity, equipment);
+        (HttpResponseMessage message, RoomDto[]? rooms) = await thisApp.HttpClient.SendSearchRoomsAndReadAsync(cancellationToken, q, minCapacity, isFree, equipment);
         using(message)
         {
             await message.ShouldHaveStatusAsync(HttpStatusCode.OK);
@@ -132,6 +139,112 @@ public sealed class RoomSearchTests(AppFixture thisApp)
         await Assert.That(count).IsEqualTo(2);
         await Assert.That(afterRebuild.Select(room => room.Id)).IsEquivalentTo([small.Id, screenOnly.Id]);
         await Assert.That(deleted).IsEmpty();
+    }
+
+    /// <summary>The Definition of Done rooms plus a free room that also seats 8 and has a camera and a screen.</summary>
+    private async ValueTask<(RoomEntity Orbita, RoomEntity Saturn, RoomEntity[] Paid)> AddFreeAndPaidRoomsAsync(CancellationToken cancellationToken)
+    {
+        (RoomEntity orbita, RoomEntity small, RoomEntity screenOnly) = await AddDefinitionOfDoneRoomsAsync(cancellationToken);
+        RoomEntity saturn = await thisApp.AddRoomAsync(true, cancellationToken, "Сатурн", 16, RoomEquipmentCode.Camera, RoomEquipmentCode.Screen);
+        return (orbita, saturn, [orbita, small, screenOnly]);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    [Arguments(null)]
+    public async ValueTask Search_ShouldFilterByIsFree_TogetherWithCapacityAndEquipment(bool? isFree, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddAdminAndLoginAsync(cancellationToken);
+        (RoomEntity orbita, RoomEntity saturn, _) = await AddFreeAndPaidRoomsAsync(cancellationToken);
+        await RebuildAsync(cancellationToken);
+
+        //Act
+        RoomDto[] rooms = await SearchAsync(cancellationToken, minCapacity: 8, isFree: isFree, equipment: [RoomEquipmentCode.Camera, RoomEquipmentCode.Screen]);
+
+        //Assert: Орбіта is paid, Сатурн is free; without isFree both are returned.
+        Guid[] expected = isFree switch
+        {
+            true => [saturn.Id],
+            false => [orbita.Id],
+            null => [orbita.Id, saturn.Id]
+        };
+        await Assert.That(rooms.Select(room => room.Id)).IsEquivalentTo(expected);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async ValueTask Search_ShouldFilterByIsFreeAlone(bool isFree, CancellationToken cancellationToken)
+    {
+        //Arrange
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddAdminAndLoginAsync(cancellationToken);
+        (_, RoomEntity saturn, RoomEntity[] paid) = await AddFreeAndPaidRoomsAsync(cancellationToken);
+        await RebuildAsync(cancellationToken);
+
+        //Act
+        RoomDto[] rooms = await SearchAsync(cancellationToken, isFree: isFree);
+
+        //Assert
+        Guid[] expected = isFree ? [saturn.Id] : paid.Select(room => room.Id).ToArray();
+        await Assert.That(rooms.Select(room => room.Id)).IsEquivalentTo(expected);
+        await Assert.That(rooms.All(room => room.IsFree == isFree)).IsTrue();
+    }
+
+    /// <summary>
+    /// An index built before <c>isFree</c> became filterable rejects the filter: search answers 503, not 500, and the next startup of
+    /// the Web API sees the outdated settings and rebuilds the index without anyone calling the rebuild.
+    /// </summary>
+    [Test]
+    [NotInParallel]
+    public async ValueTask Startup_ShouldRebuildIndex_WhenItsSettingsAreOutdated(CancellationToken cancellationToken)
+    {
+        //Arrange: a current index, then the settings an older version of the API gave it.
+        await thisApp.ResetAsync(cancellationToken);
+        await thisApp.AddAdminAndLoginAsync(cancellationToken);
+        (_, RoomEntity saturn, _) = await AddFreeAndPaidRoomsAsync(cancellationToken);
+        await RebuildAsync(cancellationToken);
+        MeilisearchClient meilisearch = await thisApp.CreateMeilisearchClientAsync(cancellationToken);
+        TaskInfo task = await meilisearch.Index("rooms").UpdateFilterableAttributesAsync(["capacity", "equipment"], cancellationToken);
+        TaskResource done = await meilisearch.WaitForTaskAsync(task.TaskUid, cancellationToken: cancellationToken);
+        await Assert.That(done.Status).IsEqualTo(TaskInfoStatus.Succeeded);
+
+        //Act, Assert: the old index still serves the filters it knows; the new one is 503.
+        using(HttpResponseMessage outdated = await thisApp.HttpClient.SendSearchRoomsAsync(cancellationToken, isFree: true))
+        {
+            await outdated.ShouldHaveStatusAsync(HttpStatusCode.ServiceUnavailable);
+        }
+        RoomDto[] byCapacity = await SearchAsync(cancellationToken, minCapacity: 16);
+        await Assert.That(byCapacity.Select(room => room.Id)).IsEquivalentTo([saturn.Id]);
+
+        //Act: restart. The Web API seeds the demo rooms again, and the startup rebuild indexes them with the expected settings.
+        await thisApp.RestartWebApiAsync(cancellationToken);
+
+        //Assert
+        RoomDto[] free = await WaitForSearchAsync(cancellationToken, isFree: true);
+        string[] expectedFree = await thisApp.ExecuteDbContextAsync(async db =>
+            await db.Rooms.Where(room => room.IsFree).Select(room => room.Name).ToArrayAsync(cancellationToken));
+        await Assert.That(free.Select(room => room.Name)).IsEquivalentTo(expectedFree);
+        await Assert.That(free.Select(room => room.Name)).Contains("Сатурн");
+    }
+
+    /// <summary>The startup rebuild runs in the background, so the search is retried while it answers 503.</summary>
+    private async ValueTask<RoomDto[]> WaitForSearchAsync(CancellationToken cancellationToken, bool? isFree)
+    {
+        DateTime timeoutAt = DateTime.UtcNow.AddMinutes(1);
+        while(true)
+        {
+            using HttpResponseMessage response = await thisApp.HttpClient.SendSearchRoomsAsync(cancellationToken, isFree: isFree);
+            if(response.StatusCode != HttpStatusCode.ServiceUnavailable || DateTime.UtcNow >= timeoutAt)
+            {
+                await response.ShouldHaveStatusAsync(HttpStatusCode.OK);
+                return (await response.Content.ReadFromJsonAsync<RoomDto[]>(cancellationToken))!;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
+        }
     }
 
     [Test]

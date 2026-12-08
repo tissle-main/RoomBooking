@@ -1,4 +1,6 @@
 ﻿using Respawn;
+using Meilisearch;
+using System.Data.Common;
 using Projects;
 using TUnit.Aspire;
 using RoomBooking.Data;
@@ -50,6 +52,15 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         }
         await base.App.ResourceNotifications.WaitForResourceAsync(AppHostResources.WebAPI, KnownResourceStates.Running, cancellationToken);
         await WaitForWebApiAsync(WebBaseAddress, AppHostResources.WebAPI, cancellationToken);
+    }
+
+    /// <summary>A client of the AppHost's Meilisearch, for tests that change the index behind the Web API's back.</summary>
+    public async ValueTask<MeilisearchClient> CreateMeilisearchClientAsync(CancellationToken cancellationToken)
+    {
+        string connectionString = await base.GetConnectionStringAsync(AppHostResources.Meilisearch, cancellationToken)
+            ?? throw new InvalidOperationException("Meilisearch has no connection string.");
+        DbConnectionStringBuilder parts = new() { ConnectionString = connectionString };
+        return new MeilisearchClient((string)parts["Endpoint"], (string)parts["MasterKey"]);
     }
 
     /// <summary>
