@@ -4,7 +4,6 @@ using System.Collections.Frozen;
 using RoomBooking.WebAPI.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using RoomBooking.Data.Entities.Rooms;
 using RoomBooking.WebAPI.Features.Auth;
 using RoomBooking.WebAPI.Features.Auth.Services;
 using RoomBooking.WebAPI.Features.Rooms;
@@ -16,6 +15,7 @@ using RoomBooking.WebAPI.Behaviors.Validation;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.EndpointExplorer;
 using RoomBooking.WebAPI.Features.ExchangeRates;
+using RoomBooking.WebAPI.Features.Search;
 
 namespace RoomBooking.WebAPI;
 
@@ -29,7 +29,8 @@ public static class DIContainer
         new BookingFeatureProvider(),
         new PaymentFeatureProvider(),
         new ExchangeRateFeatureProvider(),
-        new EmailFeatureProvider()
+        new EmailFeatureProvider(),
+        new SearchFeatureProvider()
     ];
 
     public static void AddCQRS(this IServiceCollection services)
@@ -79,26 +80,9 @@ public static class DIContainer
         await using AsyncServiceScope scope = app.Services.CreateAsyncScope();
         AppDbContext dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         
-        if(!await dbContext.Rooms.AnyAsync())
-        {
-            await dbContext.Rooms.AddRangeAsync(
-                new RoomEntity()
-                {
-                    Name = "Room 1",
-                    IsFree = true
-                },
-                new RoomEntity()
-                {
-                    Name = "Room 2"
-                },
-                new RoomEntity()
-                {
-                    Name = "Room 3"
-                }
-            );
-        }
-        await dbContext.SaveChangesAsync();
+        await RoomDemoData.SeedAsync(dbContext);
 
         await scope.ServiceProvider.GetRequiredService<AccountantAccountSeeder>().SeedAsync();
+        await scope.ServiceProvider.GetRequiredService<AdminAccountSeeder>().SeedAsync();
     }
 }

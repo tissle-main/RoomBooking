@@ -5,4 +5,7 @@ public static class RoleNames
 {
     /// <summary>Reads accounting data, such as the export of successful payments.</summary>
     public const string Accountant = "Accountant";
+
+    /// <summary>Runs maintenance operations of the application, such as rebuilding the room search index.</summary>
+    public const string Admin = "Admin";
 }

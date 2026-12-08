@@ -30,6 +30,11 @@ public sealed class AuthFeatureProvider : FeatureProvider
             .ValidateDataAnnotations()
             .ValidateOnStart();
         builder.Services.AddScoped<AccountantAccountSeeder>();
+        builder.Services.AddOptions<AdminAccountOptions>()
+            .BindConfiguration(AdminAccountOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        builder.Services.AddScoped<AdminAccountSeeder>();
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
         {
             string jwtKey = jwt[nameof(JwtOptions.Key)]!;
@@ -47,7 +52,8 @@ public sealed class AuthFeatureProvider : FeatureProvider
         });
         //Roles come from the access token (one role claim per role), so a user gets a new role with the next login or refresh.
         builder.Services.AddAuthorizationBuilder()
-            .AddPolicy(AuthPolicies.Accountant, policy => policy.RequireAuthenticatedUser().RequireRole(RoleNames.Accountant));
+            .AddPolicy(AuthPolicies.Accountant, policy => policy.RequireAuthenticatedUser().RequireRole(RoleNames.Accountant))
+            .AddPolicy(AuthPolicies.Admin, policy => policy.RequireAuthenticatedUser().RequireRole(RoleNames.Admin));
 
         builder.Services.AddScoped<IAccessTokenGenerator, AccessTokenGenerator>();
         builder.Services.AddScoped<IRefreshTokenGenerator, RefreshTokenGenerator>();
