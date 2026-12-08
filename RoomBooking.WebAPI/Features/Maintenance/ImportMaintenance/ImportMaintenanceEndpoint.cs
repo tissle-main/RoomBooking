@@ -2,6 +2,7 @@ using ErrorOr;
 using Mediator;
 using Microsoft.AspNetCore.Mvc;
 using RoomBooking.WebAPI.Extensions;
+using RoomBooking.WebAPI.Features.Auth;
 
 namespace RoomBooking.WebAPI.Features.Maintenance.ImportMaintenance;
 
@@ -29,7 +30,6 @@ public static class ImportMaintenanceEndpoint
         builder.ProducesProblem(StatusCodes.Status409Conflict);
         builder.ProducesProblem(StatusCodes.Status502BadGateway);
         builder.ProducesProblem(StatusCodes.Status504GatewayTimeout);
-        //The policy is built here, not registered in AuthFeatureProvider, until the Admin role of RB-11 is merged.
-        builder.RequireAuthorization(policy => policy.RequireAuthenticatedUser().RequireRole(MaintenanceRoles.Admin));
+        builder.RequireAuthorization(AuthPolicies.Admin);
     }
 }
