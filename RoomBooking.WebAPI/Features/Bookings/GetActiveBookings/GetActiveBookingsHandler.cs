@@ -49,9 +49,16 @@ public sealed class GetActiveBookingsHandler(
             .OrderBy(b => b.StartTime)
             .Select(BookingPeriodDto.Projection)
             .ToArrayAsync(cancellationToken);
+        MaintenancePeriodDto[] maintenancePeriods = (await thisDbContext.MaintenanceWindows.AsNoTracking()
+                .OverlapsMaintenance(room.Id, dayStart, dayEnd)
+                .OrderBy(m => m.StartTime)
+                .ToArrayAsync(cancellationToken))
+            .Select(MaintenancePeriodDto.FromSource)
+            .ToArray();
 
         return userBookings.Cast<IBookingDto>()
             .Concat(otherUserBookingPeriods)
+            .Concat(maintenancePeriods)
             .OrderBy(b => b.StartTime)
             .ToArray();
     }

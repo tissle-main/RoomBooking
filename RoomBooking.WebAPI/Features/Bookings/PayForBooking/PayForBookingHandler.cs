@@ -92,7 +92,7 @@ public sealed class PayForBookingHandler(
     #endregion
 
     /// <summary>
-    /// Runs under the room's lock. Checks the booking and its period again and either takes the pending attempt (a parallel request
+    /// Runs under the room's lock. Checks the booking, its period and the room's maintenance windows again and either takes the pending attempt (a parallel request
     /// or an interrupted provider call created it) or saves a new one, which puts the booking back to <c>PendingPayment</c> and so
     /// takes its period again.
     /// </summary>
@@ -113,6 +113,14 @@ public sealed class PayForBookingHandler(
         if(isSlotTaken)
         {
             return BookingErrors.BookingSlotTaken(bookingId);
+        }
+        //A maintenance window imported after the booking was made closes its period: it cannot be paid, now or on a retry.
+        bool isUnderMaintenance = await thisDbContext.MaintenanceWindows.AsNoTracking()
+            .OverlapsMaintenance(booking.RoomId, booking.StartTime, booking.EndTime)
+            .AnyAsync(cancellationToken);
+        if(isUnderMaintenance)
+        {
+            return BookingErrors.BookingRoomUnderMaintenance(booking.RoomId);
         }
 
         PaymentAttemptEntity? attempt = await FindPendingAttemptAsync(booking.Id, cancellationToken);
