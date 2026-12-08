@@ -15,6 +15,7 @@ IResourceBuilder<MailPitContainerResource> mailpit = builder.AddMailPit(
     httpPort: settings.Mailpit.HttpPort,
     smtpPort: settings.Mailpit.SmtpPort
 ).WithLifetime(settings.Mailpit.Persistent ? ContainerLifetime.Persistent : ContainerLifetime.Session);
+IResourceBuilder<MeilisearchResource> meilisearch = builder.AddRoomSearch(settings.Search);
 IResourceBuilder<DotnetProjectResource> webapi = builder.AddDotnetProject(AppHostResources.WebAPI, "../RoomBooking.WebAPI");
 IResourceBuilder<DotnetProjectResource> paymentSimulator = builder.AddDotnetProject(AppHostResources.PaymentSimulator, "../RoomBooking.PaymentSimulator");
 IResourceBuilder<ParameterResource> paymentWebhookSecret = builder.AddParameter(
@@ -56,4 +57,6 @@ void ConfigureWebApi(IResourceBuilder<DotnetProjectResource> api, bool receivesW
     api.WithExchangeRateEnvironment(settings.ExchangeRates);
     api.WithAccountantEnvironment(builder, settings.Accountant);
     api.WithAuthEnvironment(settings.Auth);
+    api.WithAdminEnvironment(builder, settings.Admin);
+    api.WithRoomSearch(builder, meilisearch, settings.Admin);
 }

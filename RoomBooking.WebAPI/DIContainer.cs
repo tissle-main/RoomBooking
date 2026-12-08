@@ -15,6 +15,7 @@ using RoomBooking.WebAPI.Behaviors.Validation;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.EndpointExplorer;
 using RoomBooking.WebAPI.Features.ExchangeRates;
+using RoomBooking.WebAPI.Features.Search;
 
 namespace RoomBooking.WebAPI;
 
@@ -28,7 +29,8 @@ public static class DIContainer
         new BookingFeatureProvider(),
         new PaymentFeatureProvider(),
         new ExchangeRateFeatureProvider(),
-        new EmailFeatureProvider()
+        new EmailFeatureProvider(),
+        new SearchFeatureProvider()
     ];
 
     public static void AddCQRS(this IServiceCollection services)
@@ -81,5 +83,6 @@ public static class DIContainer
         await RoomDemoData.SeedAsync(dbContext);
 
         await scope.ServiceProvider.GetRequiredService<AccountantAccountSeeder>().SeedAsync();
+        await scope.ServiceProvider.GetRequiredService<AdminAccountSeeder>().SeedAsync();
     }
 }
