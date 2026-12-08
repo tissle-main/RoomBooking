@@ -31,12 +31,12 @@ public sealed class RoomSearchIndexer(
         string temporary = TemporaryIndexPrefix + Guid.NewGuid().ToString("N");
         try
         {
-            await WaitAsync(await thisClient.CreateIndexAsync(temporary, RoomSearchDocument.IdField, cancellationToken), cancellationToken);
+            await WaitAsync(await CallAsync(token => thisClient.CreateIndexAsync(temporary, RoomSearchDocument.IdField, token), cancellationToken), cancellationToken);
             Meilisearch.Index index = thisClient.Index(temporary);
-            await WaitAsync(await index.UpdateSettingsAsync(RoomSearchIndex.Settings, cancellationToken), cancellationToken);
+            await WaitAsync(await CallAsync(token => index.UpdateSettingsAsync(RoomSearchIndex.Settings, token), cancellationToken), cancellationToken);
             if(documents.Length != 0)
             {
-                await WaitAsync(await index.AddDocumentsAsync(documents, RoomSearchDocument.IdField, cancellationToken), cancellationToken);
+                await WaitAsync(await CallAsync(token => index.AddDocumentsAsync(documents, RoomSearchDocument.IdField, token), cancellationToken), cancellationToken);
             }
             await SwapIntoPlaceAsync(temporary, cancellationToken);
         }
@@ -55,7 +55,7 @@ public sealed class RoomSearchIndexer(
     {
         try
         {
-            await thisClient.GetIndexAsync(RoomSearchIndex.Name, cancellationToken);
+            await CallAsync(token => thisClient.GetIndexAsync(RoomSearchIndex.Name, token), cancellationToken);
             return true;
         }
         catch(MeilisearchApiError error) when (error.Code == RoomSearchIndex.IndexNotFoundCode)
@@ -81,14 +81,37 @@ public sealed class RoomSearchIndexer(
 
     private async ValueTask<TaskResource> SwapAsync(string temporary, bool rename, CancellationToken cancellationToken)
     {
-        IndexSwap swap = new(RoomSearchIndex.Name, temporary) { Rename = rename };
-        TaskInfo task = await thisClient.SwapIndexesAsync([swap], cancellationToken);
-        return await thisClient.WaitForTaskAsync(task.TaskUid, thisOptions.Value.TaskTimeout.TotalMilliseconds, cancellationToken: cancellationToken);
+        //A rename swap renames the first index to the second, which must not exist yet.
+        IndexSwap swap = rename
+            ? new(temporary, RoomSearchIndex.Name) { Rename = true }
+            : new(RoomSearchIndex.Name, temporary);
+        TaskInfo task = await CallAsync(token => thisClient.SwapIndexesAsync([swap], token), cancellationToken);
+        return await WaitForTaskAsync(task, cancellationToken);
     }
 
     private async ValueTask WaitAsync(TaskInfo task, CancellationToken cancellationToken)
     {
-        EnsureSucceeded(await thisClient.WaitForTaskAsync(task.TaskUid, thisOptions.Value.TaskTimeout.TotalMilliseconds, cancellationToken: cancellationToken));
+        EnsureSucceeded(await WaitForTaskAsync(task, cancellationToken));
+    }
+
+    /// <summary>Polls the task until it ends. Each poll is a request, so the whole wait is capped by the task timeout plus one request.</summary>
+    private async ValueTask<TaskResource> WaitForTaskAsync(TaskInfo task, CancellationToken cancellationToken)
+    {
+        SearchOptions options = thisOptions.Value;
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(options.TaskTimeout + options.RequestTimeout);
+        return await thisClient.WaitForTaskAsync(task.TaskUid, options.TaskTimeout.TotalMilliseconds, cancellationToken: timeout.Token);
+    }
+
+    /// <summary>
+    /// One request to Meilisearch, cancelled after <see cref="SearchOptions.RequestTimeout"/>. A stopped server behind Aspire's proxy
+    /// may accept the connection and never answer, so without this a rebuild would hang for the client's 100-second timeout.
+    /// </summary>
+    private async ValueTask<T> CallAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(thisOptions.Value.RequestTimeout);
+        return await call(timeout.Token);
     }
 
     private static void EnsureSucceeded(TaskResource task)
