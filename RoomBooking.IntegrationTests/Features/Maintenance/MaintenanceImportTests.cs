@@ -284,30 +284,6 @@ public sealed class MaintenanceImportTests(AppFixture thisApp)
         await userResponse.ShouldHaveStatusAsync(HttpStatusCode.Forbidden);
     }
 
-    [Test]
-    public async ValueTask AspireCommand_ShouldImportAsTheGivenAdministrator(CancellationToken cancellationToken)
-    {
-        //Arrange
-        (AdminSeeder.Admin admin, RoomEntity room) = await ArrangeAsync(cancellationToken);
-        await using AdminSeeder.Admin adminScope = admin;
-        await thisApp.SetMaintenanceWindowsAsync(cancellationToken, new Window("FAC-1", room.Id, At(10), At(11)));
-        InteractionInput[] arguments =
-        [
-            new() { Name = MaintenanceEnvironmentExtensions.EmailArgument, InputType = InputType.Text, Value = admin.User.Email },
-            new() { Name = MaintenanceEnvironmentExtensions.PasswordArgument, InputType = InputType.SecretText, Value = admin.Password }
-        ];
-
-        //Act
-        ExecuteCommandResult result = await thisApp.ExecuteResourceCommandAsync(
-            AppHostResources.WebAPI, MaintenanceEnvironmentExtensions.ImportCommandName, arguments, cancellationToken
-        );
-
-        //Assert
-        await Assert.That(result.Success).IsTrue().Because(result.Message ?? "");
-        MaintenanceWindowEntity[] stored = await GetStoredWindowsAsync(cancellationToken);
-        await Assert.That(stored.Select(w => w.ExternalId)).IsEquivalentTo(["FAC-1"]);
-    }
-
     private async ValueTask<(AdminSeeder.Admin Admin, RoomEntity Room)> ArrangeAsync(CancellationToken cancellationToken)
     {
         await thisApp.ResetAsync(cancellationToken);

@@ -60,5 +60,5 @@ void ConfigureWebApi(IResourceBuilder<DotnetProjectResource> api, bool receivesW
     api.WithAuthEnvironment(settings.Auth);
     api.WithAdminEnvironment(builder, settings.Admin);
     api.WithRoomSearch(builder, meilisearch, settings.Admin);
-    api.WithMaintenanceEnvironment(maintenanceService, settings.Maintenance);
+    api.WithMaintenanceEnvironment(builder, maintenanceService, settings.Maintenance, settings.Admin);
 }

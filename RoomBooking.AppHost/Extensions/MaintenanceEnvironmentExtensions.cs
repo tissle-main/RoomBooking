@@ -1,8 +1,4 @@
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
 using Aspire.Hosting.Dotnet;
-using Microsoft.Extensions.Logging;
 using RoomBooking.AppHost.Settings;
 using RoomBooking.ServiceDefaults;
 
@@ -11,9 +7,6 @@ namespace RoomBooking.AppHost.Extensions;
 public static class MaintenanceEnvironmentExtensions
 {
     public const string ImportCommandName = "import-maintenance";
-    public const string EmailArgument = "email";
-    public const string PasswordArgument = "password";
-    private const string LoginPath = "/api/auth/login";
     private const string ImportPath = "/api/maintenance/import";
     /// <summary>The static mappings of the maintenance service, next to this project; edits are picked up while it runs.</summary>
     private const string MappingsFolder = "WireMock/maintenance";
@@ -31,12 +24,15 @@ public static class MaintenanceEnvironmentExtensions
     }
 
     /// <summary>
-    /// Points the Web API at the maintenance service and adds the dashboard command that runs an import as an administrator.
+    /// Points the Web API at the maintenance service. With an administrator configured, also adds the import command, which signs in
+    /// as that administrator and calls <c>POST /api/maintenance/import</c>, the same way the search index rebuild command does.
     /// </summary>
     public static IResourceBuilder<DotnetProjectResource> WithMaintenanceEnvironment(
         this IResourceBuilder<DotnetProjectResource> webApi,
+        IDistributedApplicationBuilder builder,
         IResourceBuilder<WireMockServerResource> maintenanceService,
-        MaintenanceSettings settings
+        MaintenanceSettings settings,
+        AdminSettings admin
     )
     {
         webApi.WithEnvironment("Maintenance__BaseUrl", maintenanceService.Resource.GetEndpoint());
@@ -44,64 +40,28 @@ public static class MaintenanceEnvironmentExtensions
         {
             webApi.WithEnvironment("Maintenance__TimeoutSeconds", timeoutSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
-        webApi.WithImportMaintenanceCommand();
-        return webApi;
-    }
-
-    /// <summary>
-    /// A command of the Web API resource that calls <c>POST /api/maintenance/import</c>. The endpoint is for administrators only,
-    /// so the command asks for an administrator's email and password, logs in with them and sends the import with that token;
-    /// the AppHost keeps no administrator credentials of its own.
-    /// </summary>
-    private static IResourceBuilder<DotnetProjectResource> WithImportMaintenanceCommand(this IResourceBuilder<DotnetProjectResource> webApi)
-    {
-        EndpointReference endpoint = webApi.GetEndpoint("http");
-        return webApi.WithCommand(
-            ImportCommandName,
+        return webApi.WithAdminHttpCommand(
+            builder,
+            admin,
+            ImportPath,
             "Import maintenance windows",
-            context => ImportAsync(endpoint, context),
-            new CommandOptions
+            ImportCommandName,
+            new HttpCommandOptions
             {
+                Method = HttpMethod.Post,
                 Description = "Replaces the stored maintenance windows with the full list from the maintenance service.",
                 IconName = "WrenchScrewdriver",
-                Arguments =
-                [
-                    new InteractionInput { Name = EmailArgument, Label = "Administrator email", InputType = InputType.Text, Required = true },
-                    new InteractionInput { Name = PasswordArgument, Label = "Password", InputType = InputType.SecretText, Required = true }
-                ]
+                GetCommandResult = GetImportResultAsync
             }
         );
     }
 
-    private static async Task<ExecuteCommandResult> ImportAsync(EndpointReference endpoint, ExecuteCommandContext context)
+    /// <summary>Shows the import's answer (counts and conflicting bookings, or the reason it was rejected) in the dashboard.</summary>
+    private static async Task<ExecuteCommandResult> GetImportResultAsync(HttpCommandResultContext context)
     {
-        string? email = context.Arguments.GetString(EmailArgument);
-        string? password = context.Arguments.GetString(PasswordArgument);
-        if(string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
-        {
-            return CommandResults.Failure("An administrator email and password are required.");
-        }
-
-        using HttpClient client = new() { BaseAddress = new Uri(endpoint.Url), Timeout = TimeSpan.FromMinutes(2) };
-        using HttpResponseMessage login = await client.PostAsJsonAsync(LoginPath, new { email, password }, context.CancellationToken);
-        if(!login.IsSuccessStatusCode)
-        {
-            return CommandResults.Failure($"Login failed ({(int)login.StatusCode}).");
-        }
-        using JsonDocument loginBody = JsonDocument.Parse(await login.Content.ReadAsStringAsync(context.CancellationToken));
-        string? accessToken = loginBody.RootElement.TryGetProperty("accessToken", out JsonElement token) ? token.GetString() : null;
-        if(string.IsNullOrEmpty(accessToken))
-        {
-            return CommandResults.Failure("Login returned no access token.");
-        }
-
-        using HttpRequestMessage request = new(HttpMethod.Post, ImportPath);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        using HttpResponseMessage response = await client.SendAsync(request, context.CancellationToken);
-        string body = await response.Content.ReadAsStringAsync(context.CancellationToken);
-        context.Logger.LogInformation("Maintenance import answered {StatusCode}: {Body}", (int)response.StatusCode, body);
-        return response.IsSuccessStatusCode
+        string body = await context.Response.Content.ReadAsStringAsync(context.CancellationToken);
+        return context.Response.IsSuccessStatusCode
             ? CommandResults.Success($"Imported: {body}")
-            : CommandResults.Failure($"Import failed ({(int)response.StatusCode}): {body}");
+            : CommandResults.Failure($"Import failed ({(int)context.Response.StatusCode}): {body}");
     }
 }
