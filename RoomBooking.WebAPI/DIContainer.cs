@@ -16,6 +16,7 @@ using RoomBooking.WebAPI.Behaviors.Validation;
 using RoomBooking.WebAPI.Behaviors.Authorized;
 using RoomBooking.WebAPI.Features.EndpointExplorer;
 using RoomBooking.WebAPI.Features.ExchangeRates;
+using RoomBooking.WebAPI.Features.Maintenance;
 
 namespace RoomBooking.WebAPI;
 
@@ -29,7 +30,8 @@ public static class DIContainer
         new BookingFeatureProvider(),
         new PaymentFeatureProvider(),
         new ExchangeRateFeatureProvider(),
-        new EmailFeatureProvider()
+        new EmailFeatureProvider(),
+        new MaintenanceFeatureProvider()
     ];
 
     public static void AddCQRS(this IServiceCollection services)

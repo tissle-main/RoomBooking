@@ -35,6 +35,8 @@ public static class ErrorExtensions
                 ErrorType.NotFound => StatusCodes.Status404NotFound,
                 ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
                 ErrorType.Forbidden => StatusCodes.Status403Forbidden,
+                //A custom error type that is an HTTP error status (Error.Custom(502, ...)) is that status.
+                _ when (int)error.Type is >= 400 and <= 599 => (int)error.Type,
                 _ => StatusCodes.Status500InternalServerError
             },
             Title = error.Code,
