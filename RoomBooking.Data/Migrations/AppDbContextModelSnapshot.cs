@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261204152636_AddEmailOutboxClaim";
+    public override string LastMigrationId => "20261208082315_AddMaintenanceWindows";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -221,6 +221,39 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SentAt", "NextAttemptAt");
 
                 b.ToTable("EmailOutbox");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Maintenance.MaintenanceWindowEntity", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("EndTime")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("ExternalId")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
+
+                b.Property<DateTime>("ImportedAt")
+                    .HasColumnType("datetime2");
+
+                b.Property<Guid>("RoomId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset>("StartTime")
+                    .HasColumnType("datetimeoffset");
+
+                b.HasKey("Id");
+
+                b.HasIndex("ExternalId")
+                    .IsUnique();
+
+                b.HasIndex("RoomId", "StartTime", "EndTime");
+
+                b.ToTable("MaintenanceWindows");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", b =>
@@ -541,6 +574,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Room");
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Maintenance.MaintenanceWindowEntity", b =>
+            {
+                b.HasOne("RoomBooking.Data.Entities.Rooms.RoomEntity", "Room")
+                    .WithMany()
+                    .HasForeignKey("RoomId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Room");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Payments.PaymentAttemptEntity", b =>
