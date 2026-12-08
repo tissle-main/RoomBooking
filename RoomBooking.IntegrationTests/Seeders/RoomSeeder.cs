@@ -12,14 +12,18 @@ public static class RoomSeeder
         this AppFixture app,
         bool isFree,
         CancellationToken cancellationToken,
-        string? name = null
+        string? name = null,
+        int capacity = RoomEntityConstaints.DefaultCapacity,
+        params RoomEquipmentCode[] equipment
     )
     {
         RoomEntity room = new()
         {
             Name = name ?? $"Room {Guid.NewGuid():N}",
-            IsFree = isFree
+            IsFree = isFree,
+            Capacity = capacity
         };
+        room.Equipment.AddRange(equipment.Select(code => new RoomEquipmentEntity { RoomId = room.Id, Code = code }));
         await app.ExecuteDbContextAsync(async db =>
         {
             await db.Rooms.AddAsync(room, cancellationToken);

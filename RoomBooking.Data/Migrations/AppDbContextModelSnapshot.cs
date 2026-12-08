@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261204152636_AddEmailOutboxClaim";
+    public override string LastMigrationId => "20261208082131_AddRoomSearch";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -385,6 +385,13 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                         ConcurrencyStamp = "70c9a82a-7e54-4222-a7ac-38de6fca92b4",
                         Name = "Accountant",
                         NormalizedName = "ACCOUNTANT"
+                    },
+                    new
+                    {
+                        Id = new Guid("3b1f6d0e-5c2a-4f87-9e41-8d6a2c7b0f13"),
+                        ConcurrencyStamp = "3b1f6d0e-5c2a-4f87-9e41-8d6a2c7b0f13",
+                        Name = "Admin",
+                        NormalizedName = "ADMIN"
                     });
             });
 
@@ -393,6 +400,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
+
+                b.Property<int>("Capacity")
+                    .HasColumnType("int");
 
                 b.Property<bool>("IsFree")
                     .HasColumnType("bit");
@@ -404,7 +414,24 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.ToTable("Rooms");
+                b.ToTable("Rooms", t =>
+                    {
+                        t.HasCheckConstraint("CK_Rooms_Capacity", "[Capacity] >= 1");
+                    });
+            });
+
+        modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEquipmentEntity", b =>
+            {
+                b.Property<Guid>("RoomId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Code")
+                    .HasMaxLength(32)
+                    .HasColumnType("nvarchar(32)");
+
+                b.HasKey("RoomId", "Code");
+
+                b.ToTable("RoomEquipment");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Users.UserEntity", b =>
@@ -576,6 +603,17 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEquipmentEntity", b =>
+            {
+                b.HasOne("RoomBooking.Data.Entities.Rooms.RoomEntity", "Room")
+                    .WithMany("Equipment")
+                    .HasForeignKey("RoomId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Room");
+            });
+
         modelBuilder.Entity("RoomBooking.Data.Entities.Bookings.BookingEntity", b =>
             {
                 b.Navigation("PaymentAttempts");
@@ -589,6 +627,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("RoomBooking.Data.Entities.Rooms.RoomEntity", b =>
             {
                 b.Navigation("Bookings");
+
+                b.Navigation("Equipment");
             });
 
         modelBuilder.Entity("RoomBooking.Data.Entities.Users.UserEntity", b =>
