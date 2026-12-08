@@ -53,6 +53,21 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     }
 
     /// <summary>
+    /// Stops or starts a resource of the AppHost, as the dashboard's buttons do (<see cref="KnownResourceCommands"/>), and waits until
+    /// the resource reaches <paramref name="state"/>.
+    /// </summary>
+    public async ValueTask ExecuteResourceCommandAsync(string resourceName, string commandName, string state, CancellationToken cancellationToken)
+    {
+        ResourceCommandService commands = base.App.Services.GetRequiredService<ResourceCommandService>();
+        ExecuteCommandResult result = await commands.ExecuteCommandAsync(resourceName, commandName, cancellationToken);
+        if(!result.Success)
+        {
+            throw new InvalidOperationException($"Command '{commandName}' on '{resourceName}' failed: {result.Message}");
+        }
+        await base.App.ResourceNotifications.WaitForResourceAsync(resourceName, state, cancellationToken);
+    }
+
+    /// <summary>
     /// Aspire reports the Web API as running before it has migrated and seeded the database.
     /// The API listens only after that, so the first HTTP answer means it is ready.
     /// </summary>

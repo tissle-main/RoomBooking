@@ -62,6 +62,18 @@ public static class UserSeeder
         return (user, password);
     }
 
+    /// <summary>
+    /// Registers a user with the <see cref="RoleNames.Admin"/> role and makes <see cref="AppFixture.HttpClient"/> send that user's
+    /// access token.
+    /// </summary>
+    public static async ValueTask<(UserEntity User, string Password)> AddAdminAndLoginAsync(this AppFixture app, CancellationToken cancellationToken)
+    {
+        (UserEntity user, string password) = await app.AddUserAsync(cancellationToken);
+        await app.AddToRoleAsync(user, RoleEntityConfiguration.AdminRoleId, cancellationToken);
+        await app.AuthenticateAsAsync(user, password, cancellationToken);
+        return (user, password);
+    }
+
     /// <summary>Gives <paramref name="user"/> a role created by the migrations, as an administrator would in the database.</summary>
     public static async ValueTask AddToRoleAsync(this AppFixture app, UserEntity user, Guid roleId, CancellationToken cancellationToken)
     {
