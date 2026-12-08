@@ -9,6 +9,7 @@ public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISuppor
 {
     public const string LatePaymentSubject = "Запізніла оплата бронювання";
     public const string SlotTakenPaymentSubject = "Оплата бронювання за зайнятий період";
+    public const string MaintenancePaymentSubject = "Оплата бронювання в період технічних робіт";
 
     public EmailOutboxEntity CreateLatePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient)
     {
@@ -24,6 +25,15 @@ public sealed class SupportEmailFactory(TimeProvider thisTimeProvider) : ISuppor
         return CreateRefundRequest(
             SlotTakenPaymentSubject,
             "Оплату бронювання підтверджено після того, як інше бронювання зайняло ту саму кімнату й період. Бронювання не підтверджено; потрібно повернути кошти.",
+            booking, attempt, receivedAtUtc, recipient
+        );
+    }
+
+    public EmailOutboxEntity CreateMaintenancePayment(BookingEntity booking, PaymentAttemptEntity attempt, DateTime receivedAtUtc, string recipient)
+    {
+        return CreateRefundRequest(
+            MaintenancePaymentSubject,
+            "Оплату бронювання підтверджено, але на цей період у кімнаті заплановано технічні роботи. Бронювання не підтверджено; потрібно повернути кошти.",
             booking, attempt, receivedAtUtc, recipient
         );
     }

@@ -7,7 +7,10 @@ using RoomBooking.Data;
 using Microsoft.Data.SqlClient;
 using RoomBooking.ServiceDefaults;
 using Microsoft.EntityFrameworkCore;
+using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
+using WireMock.Client;
+using RoomBooking.IntegrationTests.Clients;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace RoomBooking.IntegrationTests;
@@ -23,6 +26,8 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
     public HttpClient HttpClient { get; private set; } = null!; //Init after InitializedAsync
     public HttpClient MailpitHttpClient { get; private set; } = null!; //Init after InitializedAsync
     public HttpClient PaymentSimulatorHttpClient { get; private set; } = null!; //Init after InitializedAsync
+    /// <summary>The admin API of the WireMock.Net maintenance service; see <see cref="MaintenanceServiceClient"/>.</summary>
+    public IWireMockAdminApi MaintenanceServiceAdmin { get; private set; } = null!; //Init after InitializedAsync
 
     /// <summary>
     /// A new client of one of the two Web API instances (0 or 1) that share the test database. Each client keeps its own
@@ -61,6 +66,13 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
             ?? throw new InvalidOperationException("Meilisearch has no connection string.");
         DbConnectionStringBuilder parts = new() { ConnectionString = connectionString };
         return new MeilisearchClient((string)parts["Endpoint"], (string)parts["MasterKey"]);
+    }
+
+    /// <summary>Runs a command of an AppHost resource, as the dashboard does, and returns its result.</summary>
+    public async ValueTask<ExecuteCommandResult> ExecuteResourceCommandAsync(string resourceName, string commandName, CancellationToken cancellationToken)
+    {
+        ResourceCommandService commands = base.App.Services.GetRequiredService<ResourceCommandService>();
+        return await commands.ExecuteCommandAsync(resourceName, commandName, cancellationToken);
     }
 
     /// <summary>
@@ -151,6 +163,9 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         //Tests run their own Mailpit (see appsettings.Testing.json), so deleting every message is safe.
         using HttpResponseMessage response = await MailpitHttpClient.DeleteAsync("/api/v1/messages", cancellationToken);
         response.EnsureSuccessStatusCode();
+
+        //Tests that change the maintenance service's answer leave the static mapping in place for the next test.
+        await this.ResetMaintenanceResponseAsync(cancellationToken);
     }
     #endregion
 
@@ -189,6 +204,7 @@ public sealed class AppFixture : AspireFixture<RoomBooking_AppHost>
         };
         MailpitHttpClient = base.CreateHttpClient(AppHostResources.Mailpit);
         PaymentSimulatorHttpClient = base.CreateHttpClient(AppHostResources.PaymentSimulator);
+        MaintenanceServiceAdmin = base.App.CreateWireMockAdminClient(AppHostResources.MaintenanceService);
         await WaitForWebApiAsync(WebBaseAddress, AppHostResources.WebAPI, base.RunCancellationToken);
         await WaitForWebApiAsync(SecondWebBaseAddress, AppHostResources.WebAPI2, base.RunCancellationToken);
 

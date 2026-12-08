@@ -177,6 +177,22 @@ public sealed class HandlePaymentWebhookHandler(
             return PaymentWebhookEventOutcome.Applied;
         }
 
+        //A maintenance window imported after the booking was made closes its period; the import does not touch unpaid bookings.
+        bool isUnderMaintenance = await thisDbContext.MaintenanceWindows.AsNoTracking()
+            .OverlapsMaintenance(booking.RoomId, booking.StartTime, booking.EndTime)
+            .AnyAsync(cancellationToken);
+        if(isUnderMaintenance)
+        {
+            thisLogger.LogWarning(
+                "Payment attempt {AttemptId} succeeded, but the period of booking {BookingId} is under maintenance. A refund is required.",
+                attempt.Id, booking.Id
+            );
+            await QueueSupportEmailAsync(
+                attempt, booking, supportAddress => thisSupportEmailFactory.CreateMaintenancePayment(booking, attempt, now, supportAddress), cancellationToken
+            );
+            return PaymentWebhookEventOutcome.Applied;
+        }
+
         booking.PaymentState = BookingPaymentState.PaymentSucceded;
         booking.PaymentTime = now;
         if(booking.User?.Email is string recipient && booking.Room is RoomEntity room)

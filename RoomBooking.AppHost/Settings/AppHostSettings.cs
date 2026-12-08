@@ -14,6 +14,7 @@ public sealed class AppHostSettings
     public SearchSettings Search { get; set; } = new();
     public AuthSettings Auth { get; set; } = new();
     public WebApiSettings WebApi { get; set; } = new();
+    public MaintenanceSettings Maintenance { get; set; } = new();
 
     public static AppHostSettings FromConfiguration(IConfiguration configuration)
     {
@@ -85,6 +86,10 @@ public sealed class AppHostSettings
             WebApi = new WebApiSettings
             {
                 SecondInstance = configuration.GetValue("WebApi:SecondInstance", false)
+            },
+            Maintenance = new MaintenanceSettings
+            {
+                TimeoutSeconds = configuration.GetValue<int?>("Maintenance:TimeoutSeconds")
             }
         };
     }

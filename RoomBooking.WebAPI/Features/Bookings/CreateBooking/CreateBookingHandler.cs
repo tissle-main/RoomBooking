@@ -40,6 +40,14 @@ public sealed class CreateBookingHandler(AppDbContext thisDbContext, IBookingEma
         booking.StartTime = booking.StartTime.ToUniversalTime();
         booking.EndTime = booking.EndTime.ToUniversalTime();
 
+        bool isUnderMaintenance = await thisDbContext.MaintenanceWindows.AsNoTracking()
+            .OverlapsMaintenance(booking.RoomId, booking.StartTime, booking.EndTime)
+            .AnyAsync(cancellationToken);
+        if(isUnderMaintenance)
+        {
+            return BookingErrors.BookingRoomUnderMaintenance(booking.RoomId);
+        }
+
         bool isOverlapping = await thisDbContext.Bookings.AsNoTracking()
             .OccupyingPeriod(booking.RoomId, booking.StartTime, booking.EndTime, now)
             .AnyAsync(cancellationToken);

@@ -15,4 +15,6 @@ public static class AppHostResources
     public const string AdminPassword = "admin-password";
     public const string Meilisearch = "roombooking-meilisearch";
     public const string MeilisearchMasterKey = "meilisearch-master-key";
+    /// <summary>The facilities team's maintenance service; a WireMock.Net server in local runs and tests.</summary>
+    public const string MaintenanceService = "roombooking-maintenance";
 }

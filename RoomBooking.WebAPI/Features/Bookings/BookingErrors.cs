@@ -14,6 +14,7 @@ public static class BookingErrors
     public const string BookingCannotBeDownloadedErrorCode = "Booking.CannotBeDownloaded";
     public const string BookingUserEmailMissingErrorCode = "Booking.UserEmailMissing";
     public const string BookingRoomMissingErrorCode = "Booking.RoomMissing";
+    public const string BookingRoomUnderMaintenanceErrorCode = "Booking.RoomUnderMaintenance";
 
     public static Error BookingNotFound(Guid bookingId)
     {
@@ -54,5 +55,9 @@ public static class BookingErrors
     public static Error BookingRoomMissing(Guid roomId, Guid bookingId)
     {
         return Error.Failure(BookingRoomMissingErrorCode, $"Room '{roomId}' was not found for booking '{bookingId}'.");
+    }
+    public static Error BookingRoomUnderMaintenance(Guid roomId)
+    {
+        return Error.Conflict(BookingRoomUnderMaintenanceErrorCode, $"Room '{roomId}' is closed for maintenance during the requested time period.");
     }
 }
